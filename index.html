@@ -147,6 +147,21 @@ nav button.active { color:var(--green); font-weight:bold; }
 </style>
 </head>
 <body>
+
+<div id="login-screen" style="display:none;min-height:100vh;background:#faf8f1;padding:40px 22px;box-sizing:border-box;">
+  <div style="max-width:420px;margin:50px auto;background:#fffefa;padding:28px;border-radius:20px;border:1px solid #e8e7dd;">
+    <h1 style="color:#344b3b;font-family:Georgia,serif;">🐴 Ponyhof Manager</h1>
+    <p style="color:#81877d;">Schön, dass du wieder da bist!</p>
+    <form id="login-form">
+      <label for="login-email">E-Mail-Adresse</label>
+      <input id="login-email" type="email" required autocomplete="username" style="display:block;width:100%;box-sizing:border-box;padding:14px;margin:8px 0 18px;border:1px solid #ddd;border-radius:10px;">
+      <label for="login-password">Passwort</label>
+      <input id="login-password" type="password" required autocomplete="current-password" style="display:block;width:100%;box-sizing:border-box;padding:14px;margin:8px 0 18px;border:1px solid #ddd;border-radius:10px;">
+      <button type="submit" style="width:100%;padding:15px;background:#344b3b;color:white;border:0;border-radius:12px;font-size:16px;">Anmelden</button>
+      <p id="login-error" style="color:#a33;"></p>
+    </form>
+  </div>
+</div>
 <header>
   <div class="topline">
     <span>🌿 UNSER STALL · UNSER TEAM</span>
