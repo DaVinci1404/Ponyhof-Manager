@@ -288,5 +288,51 @@ window.supabaseClient = window.supabase.createClient(
   'qknswcngtzjnyvxjheus',
   'sb_publishable_0coUMfjjVWBBbT7sLjJuwg_lGECwcl1'
 );
-</script></body>
+</script>
+<script>
+const loginScreen = document.getElementById('login-screen');
+const loginForm = document.getElementById('login-form');
+const loginError = document.getElementById('login-error');
+
+function showLogin(isLoggedIn) {
+  loginScreen.style.display = isLoggedIn ? 'none' : 'block';
+  document.querySelector('header').style.display =
+    isLoggedIn ? '' : 'none';
+  document.querySelector('main').style.display =
+    isLoggedIn ? '' : 'none';
+  document.querySelector('nav').style.display =
+    isLoggedIn ? '' : 'none';
+}
+
+loginForm.addEventListener('submit', async function(event) {
+  event.preventDefault();
+
+  loginError.textContent = 'Anmeldung läuft ...';
+
+  const email = document.getElementById('login-email').value;
+  const password = document.getElementById('login-password').value;
+
+  const { data, error } =
+    await window.supabaseClient.auth.signInWithPassword({
+      email: email,
+      password: password
+    });
+
+  if (error) {
+    loginError.textContent = 'Anmeldung fehlgeschlagen: ' + error.message;
+    return;
+  }
+
+  showLogin(true);
+});
+
+window.supabaseClient.auth.onAuthStateChange((event, session) => {
+  showLogin(!!session);
+});
+
+window.supabaseClient.auth.getSession().then(({ data, error }) => {
+  showLogin(!!data.session);
+});
+</script>
+</body>
 </html>
