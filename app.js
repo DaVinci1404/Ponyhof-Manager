@@ -3,7 +3,7 @@
 {
 const CFG = window.PONYHOF;
 const sb = supabase.createClient(CFG.url, CFG.anonKey, { auth: { persistSession: true, autoRefreshToken: true } });
-const PROFILE_COLS = 'id, display_name, role, active, phone, email, must_change_password, created_at';
+const PROFILE_COLS = 'id, display_name, role, active, phone, email, must_change_password, created_at, color, avatar_path, avatar_horse_id';
 
 /* ---------- Hilfsfunktionen ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -69,13 +69,23 @@ const formData = (form) => Object.fromEntries(new FormData(form).entries());
 
 /* ---------- Zustand ---------- */
 let me = null;
-const S = { people: [], horses: [], slots: [], photoUrls: {} };
+const S = { people: [], horses: [], slots: [], photoUrls: {}, avatarUrls: {} };
 const person = (id) => S.people.find((p) => p.id === id);
 const pname = (id) => person(id)?.display_name ?? 'Unbekannt';
 const horse = (id) => S.horses.find((h) => h.id === id);
 const isAdmin = () => me?.role === 'admin';
 const active = () => S.people.filter((p) => p.active);
-const avatar = (id, sm) => `<span class="avatar${sm ? ' sm' : ''}" aria-hidden="true">${esc(initials(pname(id)))}</span>`;
+const COLORS_P = ['#344b3b', '#80634c', '#b5462f', '#c08a2b', '#3f7d4e', '#2f6f8f', '#6a4c93', '#c2577a', '#4f6d7a', '#8a8f2e'];
+function avatarUrl(p) {
+  if (!p) return null;
+  if (p.avatar_path) return S.avatarUrls[p.avatar_path] || null;
+  const h = p.avatar_horse_id && horse(p.avatar_horse_id);
+  return h?.photo_path ? S.photoUrls[h.photo_path] || null : null;
+}
+const avatarInner = (id) => { const u = avatarUrl(person(id)); return u ? `<img src="${esc(u)}" alt="">` : esc(initials(pname(id))); };
+const avatarStyle = (id) => { const p = person(id); return p?.color && !avatarUrl(p) ? `background:${p.color};color:#fff` : ''; };
+const avatar = (id, sm) => `<span class="avatar${sm ? ' sm' : ''}" aria-hidden="true" style="${avatarStyle(id)}">${avatarInner(id)}</span>`;
+function paintMe() { const b = $('#meBtn'); b.innerHTML = avatarInner(me.id); b.style.cssText = avatarStyle(me.id); }
 const personChip = (id) => `<span class="person">${avatar(id, 1)}${esc(pname(id))}</span>`;
 const peopleOptions = (sel, withEmpty) => (withEmpty ? `<option value="">${esc(withEmpty)}</option>` : '') + active().map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.display_name)}</option>`).join('');
 const horseOptions = (sel, withEmpty) => (withEmpty ? `<option value="">${esc(withEmpty)}</option>` : '') + S.horses.map((h) => `<option value="${h.id}" ${h.id === sel ? 'selected' : ''}>${esc(h.name)}</option>`).join('');
@@ -91,10 +101,14 @@ async function loadBase() {
   await loadPhotos();
 }
 async function loadPhotos() {
-  const paths = S.horses.map((h) => h.photo_path).filter(Boolean);
-  if (!paths.length) return;
-  const { data } = await sb.storage.from('pferde').createSignedUrls(paths, 60 * 60 * 6);
-  (data || []).forEach((d) => { if (d.signedUrl) S.photoUrls[d.path] = d.signedUrl; });
+  const paths = S.horses.map((h) => h.photo_path).filter((p) => p && !S.photoUrls[p]);
+  const avs = S.people.map((p) => p.avatar_path).filter((p) => p && !S.avatarUrls[p]);
+  const [a, b] = await Promise.all([
+    paths.length ? sb.storage.from('pferde').createSignedUrls(paths, 60 * 60 * 6) : { data: [] },
+    avs.length ? sb.storage.from('avatare').createSignedUrls(avs, 60 * 60 * 6) : { data: [] },
+  ]);
+  (a.data || []).forEach((d) => { if (d.signedUrl) S.photoUrls[d.path] = d.signedUrl; });
+  (b.data || []).forEach((d) => { if (d.signedUrl) S.avatarUrls[d.path] = d.signedUrl; });
 }
 const horsePic = (h) => (h.photo_path && S.photoUrls[h.photo_path] ? `<img src="${esc(S.photoUrls[h.photo_path])}" alt="${esc(h.name)}">` : esc(h.name[0]));
 
@@ -147,9 +161,9 @@ async function start() {
   if (me.must_change_password) return forcePasswordChange();
   $('#login').hidden = true;
   $('#app').hidden = false;
-  $('#meBtn').textContent = initials(me.display_name);
   $('#meBtn').onclick = () => (location.hash = '#profil');
   await loadBase();
+  paintMe();
   if (!started) { started = true; listenRealtime(); window.addEventListener('hashchange', route); }
   route();
   refreshChatBadge();
@@ -186,7 +200,8 @@ ROUTES.start = async () => {
   const month = t.slice(0, 7);
   const lastDay = iso(new Date(parse(t).getFullYear(), parse(t).getMonth() + 1, 0));
   const rentSoon = daysBetween(t, lastDay) <= 4;
-  const [help, tasks, events, abs, hof, asg, rent, parts] = await Promise.all([
+  const myHorseIds = S.horses.filter((h) => h.owner_id === me.id).map((h) => h.id);
+  const [help, tasks, events, abs, hof, asg, rent, parts, health] = await Promise.all([
     run(sb.from('help_requests').select('*').gte('date', t).neq('status', 'zurückgezogen').order('date').order('created_at')),
     run(sb.from('tasks').select('*, task_assignees(user_id)').eq('status', 'offen').order('due_date', { nullsFirst: false })),
     run(sb.from('events').select('*').gte('starts_at', new Date(new Date().setHours(0, 0, 0, 0)).toISOString()).order('starts_at').limit(4)),
@@ -195,7 +210,11 @@ ROUTES.start = async () => {
     wdates.length ? run(sb.from('duty_assignments').select('*').in('date', wdates)) : [],
     rentSoon ? run(sb.from('rent_payments').select('user_id').eq('month', month)) : [],
     run(sb.from('event_participants').select('event_id')),
+    myHorseIds.length ? run(sb.from('horse_health').select('*').in('horse_id', myHorseIds).not('next_due', 'is', null).order('date', { ascending: false })) : [],
   ]);
+  const seenH = new Set();
+  const dueSoon = health.filter((x) => { const k = x.horse_id + x.kind + x.title.toLowerCase(); if (seenH.has(k)) return false; seenH.add(k); return x.next_due <= addDays(t, 14); });
+  const bdays = S.horses.map((h) => ({ h, b: birthdayInfo(h) })).filter((x) => x.b && x.b.inDays <= 7).sort((a, b) => a.b.inDays - b.b.inDays);
   const rentPaid = rent.some((x) => x.user_id === me.id);
   const mine = tasks.filter((x) => x.task_assignees.some((a) => a.user_id === me.id));
   const needPeople = tasks.filter((x) => x.self_signup && x.task_assignees.length < x.people_needed && (!x.due_date || x.due_date <= addDays(t, 7)));
@@ -205,6 +224,8 @@ ROUTES.start = async () => {
 
   view.innerHTML = `
   ${pushBox}
+  ${bdays.filter((x) => x.b.isToday).map((x) => `<a href="#pferd/${x.h.id}" class="card" style="display:block;margin-top:14px;background:#fdf0c8;border-color:transparent;color:#4a3b12;text-decoration:none"><b>${esc(x.h.name)} hat heute Geburtstag!</b><div class="small">${x.b.age > 0 ? `Wird ${x.b.age}. ` : ''}Ein Leckerli zur Feier?</div></a>`).join('')}
+  ${dueSoon.length ? `<div class="card alert" style="margin-top:14px"><b>Bald fällig</b>${dueSoon.map((x) => `<a href="#pferd/${x.horse_id}" class="row spread" style="color:inherit;text-decoration:none;margin-top:6px"><span>${esc(horse(x.horse_id)?.name || '')}: ${esc(x.title)}</span><span class="small">${x.next_due < t ? 'überfällig' : fmtDay(x.next_due)}</span></a>`).join('')}</div>` : ''}
   ${rentSoon ? `<div class="card ${rentPaid ? 'soft' : 'alert'}" style="margin-top:14px"><b>Stallmiete ${MON[parse(t).getMonth()]}</b><div class="small">${rentPaid ? 'Ist bei dir erledigt. Danke!' : `Bitte bis ${fmtDay(lastDay, 1)} passend bereithalten.`}</div></div>` : ''}
   <button class="btn big block" id="helpBtn" style="margin-top:14px">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v3M5.6 5.6l2.1 2.1M3 12h3M18.4 5.6l-2.1 2.1M21 12h-3"/><path d="M8 21h8M9 17h6a5 5 0 1 0-6 0Z"/></svg>
@@ -232,15 +253,17 @@ ROUTES.start = async () => {
   </div>
 
   <div class="sectionhead"><h2>Unsere Pferdebande</h2><a href="#pferde">Alle</a></div>
+  ${bdays.filter((x) => !x.b.isToday).map((x) => `<p class="hint" style="margin-top:0">${esc(x.h.name)} hat ${x.b.inDays === 1 ? 'morgen' : `in ${x.b.inDays} Tagen`} Geburtstag.</p>`).join('')}
   <div class="horses">${S.horses.map(horseTile).join('')}</div>`;
 
   $('#helpBtn').onclick = helpSheet;
+  if (bdays.some((x) => x.b.isToday)) { const k = 'bday-start-' + t; try { if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, 1); celebrate('regen'); } } catch { /* egal */ } }
   $$('[data-sev]').forEach((b) => (b.onclick = () => eventDetail(events.find((e) => e.id === b.dataset.sev))));
   bindHelp(view);
   bindTasks(view);
   bindPushBox(view);
 };
-const horseTile = (h) => `<a class="horse" href="#pferd/${h.id}"><div class="pic">${horsePic(h)}</div><div class="t"><b>${esc(h.name)}</b><span class="small muted">${esc(h.owner_id ? pname(h.owner_id) : 'ohne Besitzer')}</span></div></a>`;
+const horseTile = (h) => `<a class="horse" href="#pferd/${h.id}"><div class="pic">${horsePic(h)}</div><div class="t"><b>${esc(h.name)}</b><span class="small muted">${esc(h.owner_id ? pname(h.owner_id) : 'ohne Besitzer')}</span>${h.status_tags?.length ? `<div class="tiny" style="color:var(--green);margin-top:2px">${esc(h.status_tags.slice(0, 2).join(' · '))}</div>` : ''}${birthdayInfo(h)?.isToday ? '<div class="tiny" style="color:var(--warn)">hat heute Geburtstag!</div>' : ''}</div></a>`;
 
 function helpCard(r) {
   const h = horse(r.horse_id);
@@ -750,26 +773,89 @@ ROUTES.pferde = async () => {
   $('#hAdd')?.addEventListener('click', () => horseForm());
 };
 const ACTIVITIES = ['Dressur', 'Springen', 'Longieren', 'Gelände / Ausritt', 'Bodenarbeit', 'Doppellonge', 'Freilauf', 'Spazieren', 'Unterricht', 'Pause'];
+const STATUS = ['Weide', 'Paddock', 'Box', 'Decke drauf', 'Ohne Decke', 'Fliegendecke', 'Fliegenmaske', 'Hat Heu', 'Gefüttert', 'Bitte schonen', 'In Behandlung'];
+const HEALTH = {
+  impfung: { n: 'Impfung', t: 'Impfung', w: 52 },
+  wurmkur: { n: 'Wurmkur', t: 'Wurmkur / Kotprobe', w: 12 },
+  zahnarzt: { n: 'Zahnarzt', t: 'Zahnkontrolle', w: 52 },
+  hufschmied: { n: 'Hufschmied', t: 'Hufbearbeitung', w: 7 },
+  physio: { n: 'Physio / Osteo', t: 'Physiotherapie', w: 12 },
+  sonstiges: { n: 'Sonstiges', t: '', w: null },
+};
+const statusLine = (h) => (h.status_tags?.length || h.status_note ? `${h.status_tags.map((s) => `<span class="tag">${esc(s)}</span>`).join(' ')}${h.status_note ? ` <span class="small">${esc(h.status_note)}</span>` : ''}` : '');
+function birthdayInfo(h) {
+  if (!h.birthday) return null;
+  const t = today(), md = h.birthday.slice(5);
+  let next = `${t.slice(0, 4)}-${md}`;
+  if (next < t) next = `${+t.slice(0, 4) + 1}-${md}`;
+  return { isToday: next === t, next, inDays: daysBetween(t, next), age: +next.slice(0, 4) - +h.birthday.slice(0, 4) };
+}
+// Fortschritt zum Wochenziel und Serie (Wochen in Folge geschafft)
+function trainingStats(log, goal) {
+  const weekStart = (s) => addDays(s, 1 - isoWd(s));
+  const cur = weekStart(today());
+  const per = {};
+  log.filter((l) => l.activity !== 'Pause').forEach((l) => { const w = weekStart(l.date); per[w] = (per[w] || 0) + 1; });
+  const thisWeek = per[cur] || 0;
+  let streak = 0;
+  if (goal) {
+    for (let w = addDays(cur, -7); (per[w] || 0) >= goal; w = addDays(w, -7)) streak++;
+    if (thisWeek >= goal) streak++;
+  }
+  return { thisWeek, streak };
+}
+function ring(n, goal) {
+  const p = goal ? Math.min(1, n / goal) : 0, r = 26, c = 2 * Math.PI * r;
+  return `<svg width="68" height="68" viewBox="0 0 68 68" aria-hidden="true"><circle cx="34" cy="34" r="${r}" fill="none" stroke="var(--light)" stroke-width="8"/>
+    <circle cx="34" cy="34" r="${r}" fill="none" stroke="${p >= 1 ? 'var(--ok)' : 'var(--green)'}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${c * p} ${c}" transform="rotate(-90 34 34)"/>
+    <text x="34" y="39" text-anchor="middle" font-size="15" font-weight="700" fill="currentColor">${n}/${goal}</text></svg>`;
+}
+
 ROUTES.pferd = async (id) => {
   const h = horse(id);
   if (!h) { location.hash = '#pferde'; return; }
   const canEdit = isAdmin() || h.owner_id === me.id;
   head(h.name, [h.kind, h.breed].filter(Boolean).join(' · '));
-  const [plan, log] = await Promise.all([
+  const [plan, log, health] = await Promise.all([
     run(sb.from('training_plan').select('*').eq('horse_id', id).order('weekday').order('created_at')),
-    run(sb.from('training_log').select('*').eq('horse_id', id).order('date', { ascending: false }).order('created_at', { ascending: false }).limit(15)),
+    run(sb.from('training_log').select('*').eq('horse_id', id).gte('date', addDays(today(), -7 * 27)).order('date', { ascending: false }).order('created_at', { ascending: false })),
+    run(sb.from('horse_health').select('*').eq('horse_id', id).order('date', { ascending: false })),
   ]);
   const total = ['hay_morning', 'hay_noon', 'hay_evening'].reduce((s, k) => s + (+h[k] || 0), 0);
-  const weekCount = log.filter((l) => l.date >= addDays(today(), -6) && l.activity !== 'Pause').length;
+  const bd = birthdayInfo(h);
+  const stats = trainingStats(log, h.training_goal);
+  const owner = h.owner_id ? person(h.owner_id) : null;
+  // Gesundheitspass: je Art/Titel nur der letzte Eintrag zählt für "nächstes Mal"
+  const latest = [];
+  const seen = new Set();
+  health.forEach((x) => { const k = x.kind + '|' + x.title.toLowerCase(); if (!seen.has(k)) { seen.add(k); latest.push(x); } });
+  const dueTag = (x) => {
+    if (!x.next_due) return '';
+    const n = daysBetween(today(), x.next_due);
+    return n < 0 ? `<span class="tag warn">überfällig seit ${fmtDay(x.next_due)}</span>` : n <= 14 ? `<span class="tag warn">fällig ${fmtDay(x.next_due)}</span>` : `<span class="tag">nächstes Mal ${fmtDay(x.next_due)}</span>`;
+  };
+  const know = [['Leckerli', h.treats], ['Macken & Eigenheiten', h.quirks], ['Hat Angst vor', h.fears], ['Notfall', h.emergency]].filter((x) => x[1]);
+
   view.innerHTML = `<a href="#pferde" class="small" style="margin:12px 0 8px;display:inline-block">‹ Alle Pferde</a>
+  ${bd?.isToday ? `<div class="card alert" style="background:#fdf0c8"><b>${esc(h.name)} hat heute Geburtstag!</b> ${bd.age > 0 ? `Wird ${bd.age}.` : ''}</div>` : ''}
   <div class="hero">${horsePic(h)}</div>
   ${canEdit ? `<label class="btn ghost block" style="margin-top:10px" for="photo">Foto ${h.photo_path ? 'ändern' : 'hochladen'}</label><input type="file" id="photo" accept="image/*" hidden>` : ''}
-  <div class="card" style="margin-top:12px"><dl class="kv">
-    <dt>Besitzer</dt><dd>${esc(h.owner_id ? pname(h.owner_id) : '–')}</dd>
-    ${h.breed ? `<dt>Rasse</dt><dd>${esc(h.breed)}</dd>` : ''}${h.birth_year ? `<dt>Jahrgang</dt><dd>${h.birth_year} (${new Date().getFullYear() - h.birth_year} Jahre)</dd>` : ''}
+
+  <div class="card" style="margin-top:12px"><div class="row spread"><h3>Heute</h3><button class="btn light sm" id="stEdit">Status ändern</button></div>
+    <div style="margin-top:8px">${statusLine(h) || '<span class="muted small">Kein Status gesetzt.</span>'}</div>
+    ${h.status_at ? `<div class="tiny muted" style="margin-top:6px">${esc(pname(h.status_by))}, ${dayOfTs(h.status_at) === today() ? 'heute ' + fmtTime(h.status_at) : fmtDay(dayOfTs(h.status_at))}</div>` : ''}</div>
+
+  <div class="card"><dl class="kv">
+    <dt>Besitzer</dt><dd>${esc(owner ? owner.display_name : '–')}${owner?.phone ? ` · <a href="tel:${esc(owner.phone)}">${esc(owner.phone)}</a>` : ''}</dd>
+    ${h.breed ? `<dt>Rasse</dt><dd>${esc(h.breed)}</dd>` : ''}
+    ${bd ? `<dt>Geburtstag</dt><dd>${parse(h.birthday).getDate()}. ${MON[parse(h.birthday).getMonth()]} ${h.birthday.slice(0, 4)}${bd.isToday ? '' : ` · in ${bd.inDays} Tagen wird ${esc(h.name)} ${bd.age}`}</dd>` : h.birth_year ? `<dt>Jahrgang</dt><dd>${h.birth_year} (${new Date().getFullYear() - h.birth_year} Jahre)</dd>` : ''}
     ${h.description ? `<dt>Aussehen</dt><dd>${esc(h.description)}</dd>` : ''}</dl>
     ${h.notes ? `<div class="card soft" style="margin:12px 0 0"><b class="small">Wichtig</b><div>${esc(h.notes)}</div></div>` : ''}
     ${canEdit ? '<button class="btn ghost sm" id="hEdit" style="margin-top:12px">Steckbrief bearbeiten</button>' : ''}</div>
+
+  <h2>Das solltest du wissen</h2>
+  <div class="card">${know.length ? `<dl class="kv">${know.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v).replace(/\n/g, '<br>')}</dd>`).join('')}</dl>` : `<p class="empty">${canEdit ? 'Trag ein, was eine Vertretung wissen muss: Leckerli, Macken, Angstmacher, Tierarzt-Nummer.' : 'Noch nichts eingetragen.'}</p>`}
+    ${canEdit ? '<button class="btn ghost sm" id="kEdit" style="margin-top:12px">Bearbeiten</button>' : ''}</div>
 
   <h2>Fütterung</h2>
   <div class="card"><div class="hay">
@@ -777,23 +863,95 @@ ROUTES.pferd = async (id) => {
     <p style="margin:12px 0 0"><b class="small">Kraftfutter & Zusätze</b><br>${h.feed ? esc(h.feed).replace(/\n/g, '<br>') : '<span class="muted">nichts eingetragen</span>'}</p>
     ${canEdit ? '<button class="btn ghost sm" id="fEdit" style="margin-top:12px">Fütterung bearbeiten</button>' : ''}</div>
 
+  <div class="sectionhead"><h2>Gesundheitspass</h2>${canEdit ? '<a href="#" id="gAdd">Eintragen</a>' : ''}</div>
+  <div class="card">${latest.length ? `<div class="list">${latest.map((x) => `<div class="row top" data-hh="${x.id}" style="cursor:pointer"><div class="grow"><b>${esc(x.title)}</b>${x.title.toLowerCase() !== HEALTH[x.kind].n.toLowerCase() ? ` <span class="small muted">${esc(HEALTH[x.kind].n)}</span>` : ''}<div class="small muted">zuletzt ${fmtDay(x.date)}${x.interval_weeks ? ` · alle ${x.interval_weeks} Wochen` : ''}</div>${x.notes ? `<div class="small">${esc(x.notes)}</div>` : ''}</div>${dueTag(x)}</div>`).join('')}</div>` : `<p class="empty">${canEdit ? 'Trag Impfungen, Wurmkuren, Zahnarzt und Hufschmied ein. Die App erinnert dich rechtzeitig.' : 'Noch keine Einträge.'}</p>`}
+    ${health.length > latest.length ? `<details style="margin-top:8px"><summary class="small">Ältere Einträge (${health.length - latest.length})</summary><div class="list">${health.filter((x) => !latest.includes(x)).map((x) => `<div class="small" data-hh="${x.id}">${fmtDay(x.date)} · ${esc(x.title)}</div>`).join('')}</div></details>` : ''}</div>
+
   <div class="sectionhead"><h2>Trainingsplan</h2>${canEdit ? '<a href="#" id="pAdd">Eintrag hinzufügen</a>' : ''}</div>
   <div class="card week">${[1, 2, 3, 4, 5, 6, 7].map((d) => { const es = plan.filter((p) => p.weekday === d); return `<div class="d"><b>${WDS[d]}</b><div>${es.map((p) => `<div class="row spread"><span>${esc(p.activity)}${p.duration_min ? ` <span class="muted small">${p.duration_min} Min.</span>` : ''}${p.notes ? `<br><span class="small muted">${esc(p.notes)}</span>` : ''}</span>${canEdit ? `<button class="btn ghost sm" data-pdel="${p.id}" aria-label="Entfernen">×</button>` : ''}</div>`).join('') || '<span class="muted small">–</span>'}</div></div>`; }).join('')}</div>
 
   <div class="sectionhead"><h2>Trainingstagebuch</h2>${canEdit ? '<a href="#" id="lAdd">Heute trainiert</a>' : ''}</div>
-  <div class="card"><p class="small muted" style="margin-top:0">${weekCount} Einheiten in den letzten 7 Tagen</p><div class="list">${log.map((l) => `<div class="row top"><div class="grow"><b>${esc(l.activity)}</b>${l.duration_min ? ` <span class="small muted">${l.duration_min} Min.</span>` : ''}<div class="small muted">${fmtDay(l.date)} · ${esc(pname(l.author_id))}</div>${l.notes ? `<div class="small">${esc(l.notes)}</div>` : ''}</div>${canEdit ? `<button class="btn ghost sm" data-ldel="${l.id}" aria-label="Löschen">×</button>` : ''}</div>`).join('') || '<p class="empty">Noch keine Einträge.</p>'}</div></div>
+  <div class="card">
+    ${h.training_goal ? `<div class="row" style="margin-bottom:10px">${ring(stats.thisWeek, h.training_goal)}<div class="grow"><b>${stats.thisWeek >= h.training_goal ? 'Wochenziel geschafft!' : `Noch ${h.training_goal - stats.thisWeek} bis zum Wochenziel`}</b>
+      <div class="small muted">Ziel: ${h.training_goal}× pro Woche${stats.streak ? ` · <b style="color:var(--ok)">${stats.streak} ${stats.streak === 1 ? 'Woche' : 'Wochen'} in Folge</b>` : ''}</div></div>${canEdit ? '<button class="btn ghost sm" id="goalEdit">Ziel</button>' : ''}</div>`
+      : `<div class="row spread" style="margin-bottom:6px"><span class="small muted">${stats.thisWeek} Einheiten diese Woche</span>${canEdit ? '<button class="btn light sm" id="goalEdit">Wochenziel setzen</button>' : ''}</div>`}
+    <div class="list">${log.slice(0, 15).map((l) => `<div class="row top"><div class="grow"><b>${esc(l.activity)}</b>${l.duration_min ? ` <span class="small muted">${l.duration_min} Min.</span>` : ''}<div class="small muted">${fmtDay(l.date)} · ${esc(pname(l.author_id))}</div>${l.notes ? `<div class="small">${esc(l.notes)}</div>` : ''}</div>${canEdit ? `<button class="btn ghost sm" data-ldel="${l.id}" aria-label="Löschen">×</button>` : ''}</div>`).join('') || '<p class="empty">Noch keine Einträge.</p>'}</div></div>
   <button class="btn light block" id="hTask">Aufgabe für ${esc(h.name)} anlegen</button>`;
 
+  if (bd?.isToday) { const k = 'bday-' + h.id + today(); try { if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, 1); celebrate('regen'); } } catch { /* egal */ } }
   $('#hTask').onclick = () => taskForm(null, { category: 'pferd' });
+  $('#stEdit').onclick = () => statusForm(h);
   if (!canEdit) return;
   $('#photo').onchange = (e) => uploadPhoto(h, e.target.files[0]);
   $('#hEdit').onclick = () => horseForm(h);
+  $('#kEdit').onclick = () => knowForm(h);
   $('#fEdit').onclick = () => feedForm(h);
+  $('#gAdd').onclick = (e) => { e.preventDefault(); healthForm(h); };
+  $$('[data-hh]').forEach((b) => (b.onclick = () => healthForm(h, health.find((x) => x.id === b.dataset.hh))));
+  $('#goalEdit').onclick = () => goalForm(h);
   $('#pAdd').onclick = (e) => { e.preventDefault(); trainingForm(h, 'plan'); };
   $('#lAdd').onclick = (e) => { e.preventDefault(); trainingForm(h, 'log'); };
   $$('[data-pdel]').forEach((b) => (b.onclick = async () => { await run(sb.from('training_plan').delete().eq('id', b.dataset.pdel)); rerender(); }));
   $$('[data-ldel]').forEach((b) => (b.onclick = () => confirmSheet('Eintrag löschen?', 'Löschen', async () => { await run(sb.from('training_log').delete().eq('id', b.dataset.ldel)); rerender(); })));
 };
+function statusForm(h) {
+  sheet(`${h.name} heute`, `<form id="sf"><div class="chips" style="flex-wrap:wrap">${STATUS.map((s) => `<label class="chip"><input type="checkbox" name="tag" value="${esc(s)}" ${h.status_tags?.includes(s) ? 'checked' : ''} style="width:16px;height:16px"> ${esc(s)}</label>`).join('')}</div>
+    <div class="field" style="margin-top:12px"><label for="sn">Notiz</label><input id="sn" name="note" value="${esc(h.status_note || '')}" placeholder="z. B. hat nur die Hälfte gefressen"></div>
+    <button class="btn block big">Speichern</button><button type="button" class="btn ghost block" id="sClr" style="margin-top:8px">Status leeren</button></form>`, (r, close) => {
+    const save = async (tags, note) => { await run(sb.rpc('set_horse_status', { h: h.id, tags, note })); await loadBase(); close(); toast('Status gespeichert.'); rerender(); };
+    $('#sf', r).onsubmit = (e) => { e.preventDefault(); save($$('[name=tag]:checked', r).map((c) => c.value), $('#sn', r).value); };
+    $('#sClr', r).onclick = () => save([], '');
+  });
+}
+function knowForm(h) {
+  sheet('Das solltest du wissen', `<form id="kf">
+    <div class="field"><label for="kt">Leckerli</label><input id="kt" name="treats" value="${esc(h.treats || '')}" placeholder="z. B. liebt Bananen, keine Äpfel"></div>
+    <div class="field"><label for="kq">Macken & Eigenheiten</label><textarea id="kq" name="quirks" placeholder="z. B. lässt sich links schlecht die Hufe geben">${esc(h.quirks || '')}</textarea></div>
+    <div class="field"><label for="kf2">Hat Angst vor</label><input id="kf2" name="fears" value="${esc(h.fears || '')}" placeholder="z. B. Planen, Traktor"></div>
+    <div class="field"><label for="ke">Notfall</label><textarea id="ke" name="emergency" placeholder="z. B. Tierärztin Dr. Lange 0171 …, bei Kolik sofort anrufen">${esc(h.emergency || '')}</textarea></div>
+    <button class="btn block big">Speichern</button></form>`, (r, close) => {
+    $('#kf', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      await run(sb.from('horses').update({ treats: f.treats.trim() || null, quirks: f.quirks.trim() || null, fears: f.fears.trim() || null, emergency: f.emergency.trim() || null }).eq('id', h.id));
+      await loadBase(); close(); toast('Gespeichert.'); rerender();
+    };
+  });
+}
+function healthForm(h, x) {
+  const editing = !!x;
+  x = x || { kind: 'impfung', title: HEALTH.impfung.t, date: today(), interval_weeks: HEALTH.impfung.w };
+  const calc = (d, w) => (d && w ? addDays(d, w * 7) : '');
+  sheet(editing ? x.title : 'Gesundheitspass', `<form id="gf">
+    <div class="field"><label for="gk">Art</label><select id="gk" name="kind">${Object.entries(HEALTH).map(([k, v]) => `<option value="${k}" ${x.kind === k ? 'selected' : ''}>${v.n}</option>`).join('')}</select></div>
+    <div class="field"><label for="gt">Bezeichnung</label><input id="gt" name="title" required value="${esc(x.title)}"></div>
+    <div class="grid2"><div class="field"><label for="gd">Gemacht am</label><input id="gd" type="date" name="date" required value="${x.date}"></div>
+    <div class="field"><label for="gw">Wiederholen alle … Wochen</label><input id="gw" name="interval_weeks" inputmode="numeric" value="${x.interval_weeks || ''}"></div></div>
+    <div class="field"><label for="gn">Nächstes Mal fällig</label><input id="gn" type="date" name="next_due" value="${x.next_due || calc(x.date, x.interval_weeks)}"></div>
+    <div class="field"><label for="gno">Notiz</label><input id="gno" name="notes" value="${esc(x.notes || '')}" placeholder="z. B. Präparat, Tierarzt, Ergebnis"></div>
+    <button class="btn block big">${editing ? 'Speichern' : 'Eintragen'}</button>
+    <p class="hint">Du bekommst 14 Tage vorher, am Vortag und am Tag selbst eine Erinnerung. Das Datum erscheint auch in deinem abonnierten Kalender.</p>
+    ${editing ? '<button type="button" class="btn ghost block" id="gdel">Eintrag löschen</button>' : ''}</form>`, (r, close) => {
+    const upd = () => { const w = parseInt($('#gw', r).value); if (w) $('#gn', r).value = calc($('#gd', r).value, w); };
+    $('#gk', r).onchange = () => { const v = HEALTH[$('#gk', r).value]; if (v.t) $('#gt', r).value = v.t; $('#gw', r).value = v.w || ''; upd(); };
+    $('#gd', r).onchange = upd; $('#gw', r).oninput = upd;
+    $('#gf', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      const row = { horse_id: h.id, kind: f.kind, title: f.title.trim(), date: f.date, interval_weeks: parseInt(f.interval_weeks) || null, next_due: f.next_due || null, notes: f.notes.trim() || null };
+      if (editing) await run(sb.from('horse_health').update(row).eq('id', x.id)); else await run(sb.from('horse_health').insert(row));
+      close(); toast('Gespeichert.'); rerender();
+    };
+    $('#gdel', r)?.addEventListener('click', () => { close(); confirmSheet('Eintrag löschen?', 'Löschen', async () => { await run(sb.from('horse_health').delete().eq('id', x.id)); rerender(); }); });
+  });
+}
+function goalForm(h) {
+  sheet('Wochenziel', `<p class="small muted" style="margin-top:0">Wie oft möchtest du ${esc(h.name)} pro Woche bewegen? Pausentage zählen nicht mit.</p>
+    <div class="chips" style="flex-wrap:wrap">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<button class="chip ${h.training_goal === n ? 'on' : ''}" data-g="${n}">${n}×</button>`).join('')}</div>
+    <button class="btn ghost block" data-g="0" style="margin-top:12px">Kein Ziel</button>`, (r, close) => {
+    $$('[data-g]', r).forEach((b) => (b.onclick = async () => { await run(sb.from('horses').update({ training_goal: +b.dataset.g || null }).eq('id', h.id)); await loadBase(); close(); rerender(); }));
+  });
+}
 async function uploadPhoto(h, file) {
   if (!file) return;
   toast('Foto wird hochgeladen …');
@@ -817,7 +975,8 @@ function horseForm(h) {
   sheet(editing ? 'Steckbrief' : 'Neues Pferd', `<form id="hf2">
     <div class="field"><label for="hn">Name</label><input id="hn" name="name" required value="${esc(h.name)}"></div>
     <div class="grid2"><div class="field"><label for="hk">Art</label><select id="hk" name="kind">${['Pferd', 'Pony', 'Kleinpferd', 'Esel'].map((k) => `<option ${h.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
-    <div class="field"><label for="hy">Jahrgang</label><input id="hy" name="birth_year" inputmode="numeric" value="${h.birth_year || ''}"></div></div>
+    <div class="field"><label for="hbd">Geburtstag</label><input id="hbd" type="date" name="birthday" value="${esc(h.birthday || '')}"></div></div>
+    ${h.birthday ? '' : `<div class="field"><label for="hy">Oder nur Jahrgang</label><input id="hy" name="birth_year" inputmode="numeric" value="${h.birth_year || ''}"></div>`}
     <div class="field"><label for="hb">Rasse</label><input id="hb" name="breed" value="${esc(h.breed || '')}"></div>
     <div class="field"><label for="hd">Aussehen</label><input id="hd" name="description" value="${esc(h.description || '')}" placeholder="z. B. Dunkelbraun, Stern"></div>
     ${isAdmin() ? `<div class="field"><label for="ho">Besitzer</label><select id="ho" name="owner_id">${peopleOptions(h.owner_id, 'niemand')}</select></div>` : ''}
@@ -826,7 +985,7 @@ function horseForm(h) {
     $('#hf2', r).onsubmit = async (e) => {
       e.preventDefault();
       const f = formData(e.target);
-      const row = { name: f.name.trim(), kind: f.kind, birth_year: parseInt(f.birth_year) || null, breed: f.breed.trim() || null, description: f.description.trim() || null, notes: f.notes.trim() || null };
+      const row = { name: f.name.trim(), kind: f.kind, birthday: f.birthday || null, birth_year: f.birthday ? +f.birthday.slice(0, 4) : parseInt(f.birth_year) || null, breed: f.breed.trim() || null, description: f.description.trim() || null, notes: f.notes.trim() || null };
       if (isAdmin()) row.owner_id = f.owner_id || null;
       if (editing) await run(sb.from('horses').update(row).eq('id', h.id)); else await run(sb.from('horses').insert(row));
       await loadBase(); close(); toast('Gespeichert.'); rerender();
@@ -1011,6 +1170,12 @@ ROUTES.profil = async () => {
   const https = `${CFG.url}/functions/v1/calendar?token=${token}`;
   const webcal = https.replace(/^https:/, 'webcal:');
   view.innerHTML = `${pushState(true)}
+  <h2>Profilbild & Farbe</h2><div class="card"><div class="row">${avatar(me.id).replace('class="avatar"', 'class="avatar" style="width:56px;height:56px;font-size:19px;' + avatarStyle(me.id) + '"')}<div class="grow small muted">So sehen dich die anderen bei Diensten, Aufgaben und im Chat.</div></div>
+    <label style="margin-top:14px">Lieblingsfarbe</label><div class="chips" style="flex-wrap:wrap">${COLORS_P.map((c) => `<button class="chip" data-col="${c}" aria-label="Farbe" style="background:${c};border-color:${c};width:40px;height:40px;padding:0;${me.color === c ? 'box-shadow:0 0 0 3px var(--cream),0 0 0 5px ' + c : ''}"></button>`).join('')}</div>
+    <label style="margin-top:14px">Bild</label><div class="stack">
+    ${S.horses.filter((h) => h.owner_id === me.id && h.photo_path).map((h) => `<button class="btn light block" data-avh="${h.id}">Foto von ${esc(h.name)} verwenden</button>`).join('')}
+    <label class="btn light block" for="avf" style="color:var(--green)">Eigenes Bild hochladen</label><input type="file" id="avf" accept="image/*" hidden>
+    ${me.avatar_path || me.avatar_horse_id ? '<button class="btn ghost block" id="avClr">Bild entfernen (nur Initialen)</button>' : ''}</div></div>
   <h2>Meine Daten</h2><form id="mf" class="card"><div class="field"><label for="mn">Name</label><input id="mn" name="display_name" required value="${esc(me.display_name)}"></div>
     <div class="field"><label for="mp">Telefon (für Notfälle, sehen alle im Stall)</label><input id="mp" name="phone" type="tel" value="${esc(me.phone || '')}"></div><button class="btn">Speichern</button></form>
   <h2>Im Handy-Kalender anzeigen</h2><div class="card"><p style="margin-top:0">Termine, deine Dienste, deine Aufgaben und Abwesenheiten erscheinen automatisch in deinem Kalender und bleiben aktuell.</p>
@@ -1022,7 +1187,27 @@ ROUTES.profil = async () => {
   <button class="btn ghost block" id="logout" style="margin-top:16px">Abmelden</button>
   <p class="hint" style="text-align:center">Ponyhof Manager</p>`;
   bindPushBox(view);
-  $('#mf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); await run(sb.from('profiles').update({ display_name: f.display_name.trim(), phone: f.phone.trim() || null }).eq('id', me.id)); me.display_name = f.display_name.trim(); me.phone = f.phone.trim(); $('#meBtn').textContent = initials(me.display_name); await loadBase(); toast('Gespeichert.'); };
+  const setMe = async (row) => { await run(sb.from('profiles').update(row).eq('id', me.id)); await loadBase(); paintMe(); rerender(); };
+  $$('[data-col]').forEach((b) => (b.onclick = () => setMe({ color: b.dataset.col })));
+  $$('[data-avh]').forEach((b) => (b.onclick = () => setMe({ avatar_horse_id: b.dataset.avh, avatar_path: null })));
+  $('#avClr')?.addEventListener('click', () => setMe({ avatar_horse_id: null, avatar_path: null }));
+  $('#avf').onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const img = await createImageBitmap(file).catch(() => null);
+    if (!img) return toast('Das Bild konnte nicht gelesen werden.', true);
+    const size = Math.min(img.width, img.height), c = document.createElement('canvas');
+    c.width = c.height = 400;
+    c.getContext('2d').drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 400, 400);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+    const path = `${me.id}/bild-${Date.now()}.jpg`;
+    await run(sb.storage.from('avatare').upload(path, blob, { contentType: 'image/jpeg' }));
+    const old = me.avatar_path;
+    await setMe({ avatar_path: path, avatar_horse_id: null });
+    if (old) sb.storage.from('avatare').remove([old]);
+    toast('Profilbild gespeichert.');
+  };
+  $('#mf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); await run(sb.from('profiles').update({ display_name: f.display_name.trim(), phone: f.phone.trim() || null }).eq('id', me.id)); await loadBase(); paintMe(); toast('Gespeichert.'); };
   $('#calCopy').onclick = async () => { try { await navigator.clipboard.writeText(https); toast('Link kopiert.'); } catch { sheet('Kalender-Link', `<textarea style="min-height:120px">${esc(https)}</textarea>`); } };
   $('#calNew').onclick = (e) => { e.preventDefault(); confirmSheet('Der alte Link funktioniert danach nicht mehr. Du musst den Kalender neu abonnieren.', 'Neuen Link erzeugen', async () => { await run(sb.rpc('renew_calendar_token')); rerender(); }); };
   $('#pwf').onsubmit = async (e) => { e.preventDefault(); const { error } = await sb.auth.updateUser({ password: formData(e.target).p }); if (error) return toast(error.message, true); e.target.reset(); toast('Passwort geändert.'); };

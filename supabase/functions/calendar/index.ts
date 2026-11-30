@@ -43,9 +43,13 @@ Deno.serve(async (req) => {
     db.from("tasks").select("id, title, description, due_date, task_assignees!inner(user_id)").eq("task_assignees.user_id", me.id).eq("status", "offen").not("due_date", "is", null),
     db.from("absences").select("*").gte("end_date", since),
     db.from("profiles").select("id, display_name"),
-    db.from("horses").select("id, name"),
+    db.from("horses").select("id, name, owner_id"),
     db.from("event_participants").select("event_id, user_id, horse_id"),
   ]);
+  const myHorseIds = (horses.data ?? []).filter((h) => h.owner_id === me.id).map((h) => h.id);
+  const { data: health } = myHorseIds.length
+    ? await db.from("horse_health").select("id, horse_id, kind, title, date, next_due").in("horse_id", myHorseIds).not("next_due", "is", null).order("date", { ascending: false })
+    : { data: [] };
   const pname = (id: string) => people.data?.find((p) => p.id === id)?.display_name ?? "Jemand";
   const hname = (id: string | null) => (id ? horses.data?.find((h) => h.id === id)?.name : null);
   const now = stamp(new Date());
@@ -84,6 +88,13 @@ Deno.serve(async (req) => {
   for (const a of absences.data ?? []) {
     const who = a.user_id === me.id ? "Ich bin" : `${pname(a.user_id)} ist`;
     ev(`absence-${a.id}`, `${who} nicht im Stall`, [`DTSTART;VALUE=DATE:${dayStamp(a.start_date)}`, `DTEND;VALUE=DATE:${dayStamp(nextDay(a.end_date))}`], a.note ?? undefined);
+  }
+  const seen = new Set<string>();
+  for (const x of health ?? []) {
+    const k = `${x.horse_id}|${x.kind}|${x.title.toLowerCase()}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    ev(`health-${x.id}`, `${hname(x.horse_id)}: ${x.title} fällig`, [`DTSTART;VALUE=DATE:${dayStamp(x.next_due)}`, `DTEND;VALUE=DATE:${dayStamp(nextDay(x.next_due))}`]);
   }
   L.push("END:VCALENDAR");
   return new Response(L.map(fold).join("\r\n") + "\r\n", {

@@ -10,11 +10,14 @@ Stallverwaltung für unsere Selbstversorger-Gemeinschaft, als App für den Handy
 - **Aufgaben**: selbst eintragen oder einteilen, wiederkehrend (täglich, wöchentlich, alle 2 Wochen, monatlich).
 - **Chat**: Stallchat für alle und Einzelchats.
 - **Kalender**: Termine (Hufschmied, Tierarzt …) mit „Ich bin dabei“ samt Pferd, Abwesenheiten, Abo-Link für iPhone/Google.
-- **Pferde**: Foto, Steckbrief, Heu und Kraftfutter, Trainingsplan und Trainingstagebuch.
+- **Pferde**: Foto, Steckbrief mit Geburtstag, Tagesstatus (Weide, Decke …), „Das solltest du wissen“, Heu und Kraftfutter,
+  Gesundheitspass mit Erinnerungen, Trainingsplan, Trainingstagebuch mit Wochenziel und Serie.
+- **Profil**: Pferdefoto oder eigenes Bild als Profilbild, Lieblingsfarbe.
+- **Feier-Animationen** beim Abhaken von Aufgaben (Feuerwerk, Raketen, Hufeisen- und Karotten-Regen).
 - **Hof**: Stallmiete abhaken, Futterbestellungen, Mistabholung, Hof-To-dos.
 - **Wunschliste** für Anschaffungen.
 
-## Automatische Erinnerungen (jeweils 18 Uhr)
+## Automatische Erinnerungen (18 Uhr, Geburtstage 8 Uhr)
 
 | Wann | Was |
 |---|---|
@@ -22,6 +25,8 @@ Stallverwaltung für unsere Selbstversorger-Gemeinschaft, als App für den Handy
 | Donnerstag | Offene Wochenend-Dienste an alle |
 | Am Vortag | Eigener Dienst, fällige Aufgaben, Termine |
 | 2 Tage vor Monatsende | Stallmiete an alle, die noch nicht abgehakt sind |
+| 14 Tage, 1 Tag vorher und am Tag | Gesundheitspass (Impfung, Wurmkur …) an Besitzerin |
+| Am Geburtstag, 8 Uhr | Pferde-Geburtstag an alle |
 
 ## Technik
 

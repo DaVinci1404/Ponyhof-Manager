@@ -148,9 +148,44 @@ async function onEvent(type: string, r: Record<string, any>, actor: string | nul
 // ---------- Tägliche Erinnerungen um 18 Uhr ----------
 async function reminders(force: boolean) {
   const now = berlinParts();
-  if (!force && now.hour !== 18) return { skipped: true, hour: now.hour };
   const out: Record<string, number> = {};
   const members = await activeMembers();
+
+  // Morgens um 8: Geburtstage
+  if (force || now.hour === 8) {
+    const { data: horses } = await db.from("horses").select("id, name, birthday").not("birthday", "is", null);
+    out.birthday = 0;
+    for (const h of (horses ?? []).filter((h) => String(h.birthday).slice(5) === now.date.slice(5))) {
+      const age = +now.date.slice(0, 4) - +String(h.birthday).slice(0, 4);
+      out.birthday += await send(members.map((m) => m.id), {
+        title: `${h.name} hat heute Geburtstag!`,
+        body: age > 0 ? `${h.name} wird heute ${age}. Ein Leckerli zur Feier?` : `Alles Gute, ${h.name}!`,
+        url: `#pferd/${h.id}`, tag: `bday-${h.id}`,
+      });
+    }
+  }
+  if (!force && now.hour !== 18) return { ...out, hour: now.hour };
+
+  // Gesundheitspass: 14 Tage und 1 Tag vorher sowie am Tag selbst an Besitzer (ohne Besitzer: Admins)
+  {
+    const { data: hh } = await db.from("horse_health").select("horse_id, kind, title, date, next_due").not("next_due", "is", null).order("date", { ascending: false });
+    const latest = new Map<string, any>();
+    for (const x of hh ?? []) { const k = `${x.horse_id}|${x.kind}|${x.title.toLowerCase()}`; if (!latest.has(k)) latest.set(k, x); }
+    const { data: hs } = await db.from("horses").select("id, name, owner_id");
+    const admins = members.filter((m) => m.role === "admin").map((m) => m.id);
+    out.health = 0;
+    for (const x of latest.values()) {
+      const days = Math.round((new Date(x.next_due + "T12:00:00Z").getTime() - new Date(now.date + "T12:00:00Z").getTime()) / 864e5);
+      if (![14, 1, 0].includes(days)) continue;
+      const h = (hs ?? []).find((y) => y.id === x.horse_id);
+      if (!h) continue;
+      out.health += await send(h.owner_id ? [h.owner_id] : admins, {
+        title: `${h.name}: ${x.title}`,
+        body: days === 0 ? "Ist heute fällig." : days === 1 ? "Ist morgen fällig." : `Ist in 2 Wochen fällig (${deDate(x.next_due)}). Zeit für einen Termin?`,
+        url: `#pferd/${h.id}`, tag: `health-${h.id}-${x.kind}`,
+      });
+    }
+  }
   const { data: slots } = await db.from("duty_slots").select("*").eq("active", true).order("sort");
   const tomorrow = addDays(now.date, 1);
 
