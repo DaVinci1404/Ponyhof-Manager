@@ -14,7 +14,8 @@ create policy "horses_update" on public.horses for update using (public.is_membe
 create or replace function public.protect_horse() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  if not public.is_admin() then
+  -- Serverfunktionen (ohne angemeldete Person) dürfen den Besitzer weiter setzen
+  if auth.uid() is not null and not public.is_admin() then
     new.owner_id := old.owner_id;
     new.owner_name := old.owner_name;
   end if;
