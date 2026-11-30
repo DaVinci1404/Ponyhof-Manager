@@ -868,7 +868,7 @@ function ring(n, goal) {
 ROUTES.pferd = async (id) => {
   const h = horse(id);
   if (!h) { location.hash = '#pferde'; return; }
-  const canEdit = isAdmin() || h.owner_id === me.id;
+  const canEdit = !!me; // alle Mitglieder dürfen bei jedem Pferd eintragen
   head(h.name, [h.kind, h.breed].filter(Boolean).join(' · '));
   const [plan, log, health, contacts, care, changes] = await Promise.all([
     run(sb.from('training_plan').select('*').eq('horse_id', id).order('weekday').order('created_at')),
