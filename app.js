@@ -568,7 +568,7 @@ function taskForm(t, preset = {}) {
   sheet(editing ? 'Aufgabe bearbeiten' : 'Neue Aufgabe', `<form id="tf">
     <div class="field"><label for="tt">Was ist zu tun?</label><input id="tt" name="title" required value="${esc(t.title)}" placeholder="z. B. Tränken sauber machen"></div>
     <div class="field"><label for="td">Details (optional)</label><textarea id="td" name="description">${esc(t.description || '')}</textarea></div>
-    <div class="grid2"><div class="field"><label for="tc">Bereich</label><select id="tc" name="category">${Object.entries(CATN).filter(([k]) => k !== 'hof' || isAdmin()).map(([k, v]) => `<option value="${k}" ${t.category === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <div class="grid2"><div class="field"><label for="tc">Bereich</label><select id="tc" name="category">${Object.entries(CATN).map(([k, v]) => `<option value="${k}" ${t.category === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     <div class="field"><label for="th">Pferd</label><select id="th" name="horse_id">${horseOptions(t.horse_id, '–')}</select></div></div>
     <div class="grid2"><div class="field"><label for="tdd">Fällig am</label><input id="tdd" type="date" name="due_date" value="${esc(t.due_date || '')}"></div>
     <div class="field"><label for="tr">Wiederholen</label><select id="tr" name="recurrence">${Object.entries(REC).map(([k, v]) => `<option value="${k}" ${t.recurrence === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
@@ -1297,7 +1297,7 @@ ROUTES.hof = async () => {
     ${s.last ? `<p style="margin:8px 0 0"><b>${ago(s.last.date)}</b> <span class="muted">(${fmtDay(s.last.date)})</span><br><span class="small">${esc([s.last.title, s.last.amount, s.last.supplier].filter(Boolean).join(' · '))}${s.last.cost ? ` · ${(+s.last.cost).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' })}` : ''}</span></p>
     ${s.avg ? `<p class="small muted" style="margin:6px 0 0">Im Schnitt alle ${s.avg} Tage. Nächstes Mal etwa ${fmtDay(s.next, 1)}${s.next < today() ? ' <b style="color:var(--warn)">(überfällig)</b>' : ''}.</p>` : ''}` : '<p class="empty">Noch nichts eingetragen.</p>'}</div>`;
   view.innerHTML = `<div style="margin-top:14px">${rentBox}${box('Futterbestellung', F, 'futter')}${box('Mistabholung', M, 'mist')}</div>
-    <div class="sectionhead"><h2>Hof-To-dos</h2>${isAdmin() ? '<a href="#" id="hofTask">Neu</a>' : ''}</div>
+    <div class="sectionhead"><h2>Hof-To-dos</h2><a href="#" id="hofTask">Neu</a></div>
     <div class="card"><div class="list">${tasks.map(taskRow).join('') || '<p class="empty">Keine offenen Hof-Aufgaben.</p>'}</div></div>
     <h2>Verlauf</h2><div class="card"><div class="list">${log.slice(0, 30).map((x) => `<div class="row top"><span class="tag">${{ futter: 'Futter', mist: 'Mist', sonstiges: 'Sonstiges' }[x.kind]}</span><div class="grow"><b>${esc(x.title)}</b>${x.amount ? ` · ${esc(x.amount)}` : ''}<div class="small muted">${fmtDay(x.date)}${x.supplier ? ' · ' + esc(x.supplier) : ''}${x.cost ? ' · ' + (+x.cost).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' }) : ''}</div>${x.notes ? `<div class="small">${esc(x.notes)}</div>` : ''}</div>${isAdmin() ? `<button class="btn ghost sm" data-hdel="${x.id}" aria-label="Löschen">×</button>` : ''}</div>`).join('') || '<p class="empty">Noch leer.</p>'}</div></div>
     ${isAdmin() ? '<button class="btn ghost block" data-add="sonstiges">Sonstiges eintragen (z. B. Reparatur)</button>' : ''}`;
