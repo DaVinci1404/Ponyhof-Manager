@@ -7,7 +7,7 @@ const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
   auth: { persistSession: false },
 });
 webpush.setVapidDetails(
-  "https://davinci1404.github.io/ponyhof-manager/",
+  "https://davinci1404.github.io/Ponyhof-Manager/",
   Deno.env.get("VAPID_PUBLIC")!,
   Deno.env.get("VAPID_PRIVATE")!,
 );
