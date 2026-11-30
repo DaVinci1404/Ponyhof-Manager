@@ -349,6 +349,86 @@ function slotEditor() {
   });
 }
 
+/* ---------- Feier-Animationen beim Abhaken ---------- */
+function celebrate(kind) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const c = document.createElement('canvas');
+  c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:70';
+  document.body.append(c);
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const W = innerWidth, H = innerHeight;
+  c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext('2d');
+  g.scale(dpr, dpr);
+  const COLORS = ['#ffd23f', '#ff7a45', '#ff4f81', '#6ee28a', '#5cc8ff', '#c38bff', '#ffffff'];
+  const R = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const parts = [], rockets = [], pending = [];
+  const burst = (x, y, n = 70, speed = 5) => {
+    const col = pick(COLORS), col2 = pick(COLORS);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + R(-.1, .1), v = R(speed * .4, speed);
+      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: R(55, 90), max: 90, col: i % 3 ? col : col2, size: R(2.4, 4.2), drag: .965, grav: .06, type: 'spark' });
+    }
+  };
+  kind = kind || pick(['feuerwerk', 'raketen', 'regen']);
+  let t = 0;
+  if (kind === 'feuerwerk') {
+    [[.3, .28, 0], [.7, .22, 14], [.5, .38, 28], [.22, .45, 44], [.78, .42, 56]].forEach(([fx, fy, at]) => pending.push({ at, x: W * fx, y: H * fy }));
+  } else if (kind === 'raketen') {
+    for (let i = 0; i < 4; i++) rockets.push({ x: W * (.2 + i * .2) + R(-20, 20), y: H + 10, vy: R(-13, -10.5), vx: R(-.8, .8), delay: i * 12, boom: H * R(.18, .4), col: pick(COLORS) });
+  } else {
+    const shapes = ['shoe', 'carrot', 'heart', 'shoe', 'carrot'];
+    for (let i = 0; i < 90; i++) parts.push({ x: R(0, W), y: R(-H * .6, -10), vx: R(-1, 1), vy: R(2, 4.5), rot: R(0, 6.3), vr: R(-.12, .12), life: 200, max: 200, col: pick(COLORS), size: R(9, 15), drag: 1, grav: .03, type: pick(shapes) });
+  }
+  const shape = (p) => {
+    g.save(); g.translate(p.x, p.y); g.rotate(p.rot || 0);
+    const s = p.size;
+    if (p.type === 'shoe') { // Hufeisen, offen nach oben
+      g.strokeStyle = '#c9ced6'; g.lineWidth = s * .32; g.lineCap = 'round';
+      g.beginPath(); g.arc(0, 0, s * .55, 0, Math.PI); g.moveTo(s * .55, 0); g.lineTo(s * .55, -s * .45); g.moveTo(-s * .55, 0); g.lineTo(-s * .55, -s * .45); g.stroke();
+    } else if (p.type === 'carrot') {
+      g.fillStyle = '#ff8a2a'; g.beginPath(); g.moveTo(-s * .3, -s * .5); g.lineTo(s * .3, -s * .5); g.lineTo(0, s * .7); g.closePath(); g.fill();
+      g.fillStyle = '#4caf50'; g.fillRect(-s * .22, -s * .8, s * .14, s * .32); g.fillRect(s * .06, -s * .8, s * .14, s * .32);
+    } else if (p.type === 'heart') {
+      g.fillStyle = p.col; g.beginPath(); g.moveTo(0, s * .35);
+      g.bezierCurveTo(-s * .8, -s * .2, -s * .3, -s * .8, 0, -s * .3); g.bezierCurveTo(s * .3, -s * .8, s * .8, -s * .2, 0, s * .35); g.fill();
+    }
+    g.restore();
+  };
+  const frame = () => {
+    t++;
+    g.clearRect(0, 0, W, H);
+    if (kind !== 'regen') { // kurz Nacht: Himmel abdunkeln, damit Funken leuchten
+      const night = Math.min(1, t / 12) * Math.min(1, Math.max(0, (330 - t) / 40), parts.length || pending.length || rockets.some((r) => !r.done) ? 1 : 0);
+      g.globalCompositeOperation = 'source-over';
+      g.fillStyle = `rgba(14,22,30,${.62 * night})`; g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = 'lighter';
+    } else g.globalCompositeOperation = 'source-over';
+    for (let i = pending.length - 1; i >= 0; i--) if (t >= pending[i].at) { burst(pending[i].x, pending[i].y, 110, 7); pending.splice(i, 1); }
+    for (const r of rockets) {
+      if (r.done || t < r.delay) continue;
+      r.x += r.vx; r.y += r.vy; r.vy += .12;
+      parts.push({ x: r.x + R(-2, 2), y: r.y, vx: R(-.4, .4), vy: R(.5, 1.5), life: 22, max: 22, col: '#ffd27a', size: 2.6, drag: .95, grav: 0, type: 'spark' });
+      if (r.y <= r.boom || r.vy >= 0) { r.done = true; burst(r.x, r.y, 120, 7.5); }
+    }
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i];
+      p.vx *= p.drag; p.vy = p.vy * p.drag + p.grav; p.x += p.vx; p.y += p.vy; p.life--;
+      if (p.rot != null) p.rot += p.vr;
+      if (p.life <= 0 || p.y > H + 30) { parts.splice(i, 1); continue; }
+      g.globalAlpha = Math.min(1, p.life / (p.max * .5));
+      if (p.type === 'spark') { g.fillStyle = p.col; g.beginPath(); g.arc(p.x, p.y, p.size, 0, Math.PI * 2); g.fill(); }
+      else shape(p);
+    }
+    g.globalAlpha = 1;
+    if ((parts.length || pending.length || rockets.some((r) => !r.done)) && t < 360) requestAnimationFrame(frame); else c.remove();
+  };
+  requestAnimationFrame(frame);
+  navigator.vibrate?.([30, 40, 30]);
+}
+window.__celebrate = celebrate;
+
 /* ---------- Aufgaben ---------- */
 let taskFilter = 'meine';
 const REC = { none: 'einmalig', daily: 'täglich', weekly: 'jede Woche', biweekly: 'alle 2 Wochen', monthly: 'jeden Monat' };
@@ -375,7 +455,11 @@ function bindTasks(root) {
     const t = taskCache.find((x) => x.id === b.dataset.done);
     const done = !b.classList.contains('done');
     await run(sb.rpc('task_set_done', { tid: b.dataset.done, done }));
-    if (done) toast(t && t.recurrence !== 'none' ? 'Erledigt. Die nächste ist schon angelegt.' : 'Erledigt!');
+    if (done) {
+      celebrate();
+      const cheer = ['Stark gemacht!', 'Danke dir!', 'Erledigt. Die Ponys sind stolz auf dich.', 'Wieder eins weniger!', 'Läuft bei dir!'];
+      toast(cheer[Math.floor(Math.random() * cheer.length)] + (t && t.recurrence !== 'none' ? ' Die nächste ist schon angelegt.' : ''));
+    }
     rerender();
   }));
   $$('[data-join]', root).forEach((b) => (b.onclick = async () => { await run(sb.rpc('task_signup', { tid: b.dataset.join, join_task: true })); toast('Eingetragen.'); rerender(); }));
