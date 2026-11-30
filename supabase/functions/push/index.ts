@@ -1,0 +1,244 @@
+// Push-Nachrichten und tägliche Erinnerungen.
+// Wird von Datenbank-Triggern (Ereignisse) und stündlich per pg_cron (Erinnerungen) aufgerufen.
+import { createClient } from "npm:@supabase/supabase-js@2.45.4";
+import webpush from "npm:web-push@3.6.7";
+
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false },
+});
+webpush.setVapidDetails(
+  "https://davinci1404.github.io/ponyhof-manager/",
+  Deno.env.get("VAPID_PUBLIC")!,
+  Deno.env.get("VAPID_PRIVATE")!,
+);
+
+type Payload = { title: string; body: string; url?: string; tag?: string };
+
+async function activeMembers() {
+  const { data } = await db.from("profiles").select("id, display_name, role").eq("active", true);
+  return data ?? [];
+}
+async function nameOf(id: string | null) {
+  if (!id) return "Jemand";
+  const { data } = await db.from("profiles").select("display_name").eq("id", id).maybeSingle();
+  return data?.display_name ?? "Jemand";
+}
+async function send(userIds: string[], p: Payload) {
+  const ids = [...new Set(userIds)].filter(Boolean);
+  if (!ids.length) return 0;
+  const { data: subs } = await db.from("push_subscriptions").select("*").in("user_id", ids);
+  let n = 0;
+  await Promise.all((subs ?? []).map(async (s) => {
+    try {
+      await webpush.sendNotification(
+        { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+        JSON.stringify(p),
+        { TTL: 60 * 60 * 12, urgency: "high" },
+      );
+      n++;
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) await db.from("push_subscriptions").delete().eq("id", s.id);
+      else console.error("push failed", code, (e as Error).message);
+    }
+  }));
+  return n;
+}
+
+// ---------- Datum in deutscher Zeit ----------
+const TZ = "Europe/Berlin";
+function berlinParts(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hour12: false, weekday: "short",
+  }).formatToParts(d).map((x) => [x.type, x.value]));
+  const wd = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[p.weekday as string]!;
+  return { date: `${p.year}-${p.month}-${p.day}`, hour: +p.hour % 24, weekday: wd };
+}
+function addDays(iso: string, n: number) {
+  const d = new Date(iso + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function deDate(iso: string) {
+  const today = berlinParts().date;
+  if (iso === today) return "heute";
+  if (iso === addDays(today, 1)) return "morgen";
+  const d = new Date(iso + "T12:00:00Z");
+  return d.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "numeric", timeZone: "UTC" });
+}
+const short = (s: string, n = 140) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+// ---------- Ereignisse aus der Datenbank ----------
+async function onEvent(type: string, r: Record<string, any>, actor: string | null) {
+  const members = await activeMembers();
+  const others = (except: string | null) => members.filter((m) => m.id !== except).map((m) => m.id);
+
+  if (type === "help") {
+    const who = await nameOf(r.created_by);
+    let horse = "";
+    if (r.horse_id) {
+      const { data } = await db.from("horses").select("name").eq("id", r.horse_id).maybeSingle();
+      horse = data?.name ? ` (${data.name})` : "";
+    }
+    return send(others(r.created_by), {
+      title: `Hilfe gesucht${horse}`,
+      body: `${who} fragt für ${deDate(r.date)}: ${short(r.what)}`,
+      url: "#start", tag: `help-${r.id}`,
+    });
+  }
+  if (type === "help_taken") {
+    const taker = await nameOf(r.taken_by);
+    await send([r.created_by], { title: `${taker} hilft dir`, body: `${taker} übernimmt: ${short(r.what)}`, url: "#start", tag: `help-${r.id}` });
+    return send(others(r.taken_by).filter((id) => id !== r.created_by), {
+      title: "Hat sich erledigt", body: `${taker} übernimmt: ${short(r.what)}`, url: "#start", tag: `help-${r.id}`,
+    });
+  }
+  if (type === "message") {
+    const { data: conv } = await db.from("conversations").select("kind, title").eq("id", r.conversation_id).maybeSingle();
+    if (!conv) return 0;
+    const who = await nameOf(r.sender_id);
+    let to: string[];
+    if (conv.kind === "group") to = others(r.sender_id);
+    else {
+      const { data: mem } = await db.from("conversation_members").select("user_id").eq("conversation_id", r.conversation_id);
+      to = (mem ?? []).map((m) => m.user_id).filter((id) => id !== r.sender_id);
+    }
+    return send(to, {
+      title: conv.kind === "group" ? `${conv.title ?? "Stallchat"} · ${who}` : who,
+      body: short(r.content), url: `#chat/${r.conversation_id}`, tag: `chat-${r.conversation_id}`,
+    });
+  }
+  if (type === "task_assigned") {
+    if (r.user_id === actor) return 0;
+    const { data: t } = await db.from("tasks").select("title, due_date").eq("id", r.task_id).maybeSingle();
+    if (!t) return 0;
+    return send([r.user_id], {
+      title: "Neue Aufgabe für dich",
+      body: `${t.title}${t.due_date ? ` · fällig ${deDate(t.due_date)}` : ""}`, url: "#aufgaben", tag: `task-${r.task_id}`,
+    });
+  }
+  if (type === "duty_assigned") {
+    if (r.user_id === actor) return 0;
+    const { data: s } = await db.from("duty_slots").select("label").eq("id", r.slot_id).maybeSingle();
+    return send([r.user_id], {
+      title: "Du bist eingeteilt", body: `${s?.label ?? "Dienst"} am ${deDate(r.date)}`, url: "#dienste", tag: `duty-${r.slot_id}-${r.date}`,
+    });
+  }
+  if (type === "event") {
+    const who = await nameOf(r.created_by);
+    const when = new Date(r.starts_at);
+    const day = berlinParts(when).date;
+    const time = r.all_day ? "" : ", " + when.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: TZ }) + " Uhr";
+    return send(others(r.created_by), { title: `Neuer Termin: ${r.title}`, body: `${deDate(day)}${time} · eingetragen von ${who}`, url: "#kalender", tag: `event-${r.id}` });
+  }
+  if (type === "event_join") {
+    const { data: e } = await db.from("events").select("title, created_by").eq("id", r.event_id).maybeSingle();
+    if (!e || e.created_by === r.user_id) return 0;
+    const who = await nameOf(r.user_id);
+    let horse = "";
+    if (r.horse_id) {
+      const { data } = await db.from("horses").select("name").eq("id", r.horse_id).maybeSingle();
+      horse = data?.name ? ` mit ${data.name}` : "";
+    }
+    return send([e.created_by], { title: e.title, body: `${who} ist dabei${horse}.`, url: "#kalender", tag: `event-${r.event_id}` });
+  }
+  return 0;
+}
+
+// ---------- Tägliche Erinnerungen um 18 Uhr ----------
+async function reminders(force: boolean) {
+  const now = berlinParts();
+  if (!force && now.hour !== 18) return { skipped: true, hour: now.hour };
+  const out: Record<string, number> = {};
+  const members = await activeMembers();
+  const { data: slots } = await db.from("duty_slots").select("*").eq("active", true).order("sort");
+  const tomorrow = addDays(now.date, 1);
+
+  // Wochenende, das als Nächstes kommt (Freitag dieser Woche)
+  const friday = addDays(now.date, (5 - now.weekday + 7) % 7);
+  const slotDates = (slots ?? []).map((s) => ({ ...s, date: addDays(friday, s.weekday - 5) }));
+  const weekendDates = [...new Set(slotDates.map((s) => s.date))];
+
+  // Mittwoch (2 Tage vor Freitag): Abstimmung
+  if (now.weekday === 3 && slotDates.length) {
+    const { data: votes } = await db.from("duty_votes").select("user_id, slot_id, date").in("date", weekendDates);
+    const missing = members.filter((m) =>
+      slotDates.some((s) => !(votes ?? []).some((v) => v.user_id === m.id && v.slot_id === s.id && v.date === s.date))
+    ).map((m) => m.id);
+    out.vote = await send(missing, {
+      title: "Dienste fürs Wochenende",
+      body: "Bitte trag bis morgen ein, wann du am Wochenende kannst.",
+      url: "#dienste", tag: `vote-${friday}`,
+    });
+  }
+  // Donnerstag: offene Dienste melden
+  if (now.weekday === 4 && slotDates.length) {
+    const { data: asg } = await db.from("duty_assignments").select("slot_id, date").in("date", weekendDates);
+    const open = slotDates.filter((s) => !(asg ?? []).some((a) => a.slot_id === s.id && a.date === s.date));
+    if (open.length) {
+      out.open = await send(members.map((m) => m.id), {
+        title: `${open.length} ${open.length === 1 ? "Dienst ist" : "Dienste sind"} noch frei`,
+        body: open.map((s) => s.label).join(", ") + ". Wer kann übernehmen?",
+        url: "#dienste", tag: `open-${friday}`,
+      });
+    }
+  }
+  // Stallmiete: 2 Tage vor dem Monatsletzten
+  const [y, m] = now.date.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  if (now.date === addDays(lastDay, -2)) {
+    const month = now.date.slice(0, 7);
+    const { data: paid } = await db.from("rent_payments").select("user_id").eq("month", month);
+    const open = members.filter((mm) => !(paid ?? []).some((p) => p.user_id === mm.id)).map((mm) => mm.id);
+    const d = new Date(lastDay + "T12:00:00Z").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+    out.rent = await send(open, {
+      title: "Stallmiete",
+      body: `Bitte denk dran: Die Stallmiete muss bis ${d} passend da sein.`,
+      url: "#start", tag: `rent-${month}`,
+    });
+  }
+  // Dienst morgen
+  const { data: duties } = await db.from("duty_assignments").select("user_id, slot_id").eq("date", tomorrow);
+  out.duty = 0;
+  for (const d of duties ?? []) {
+    const s = (slots ?? []).find((x) => x.id === d.slot_id);
+    out.duty += await send([d.user_id], {
+      title: "Morgen hast du Stalldienst",
+      body: `${s?.label ?? "Dienst"}${s ? ` ab ${String(s.start_time).slice(0, 5)} Uhr` : ""}`,
+      url: "#dienste", tag: `duty-${d.slot_id}-${tomorrow}`,
+    });
+  }
+  // Aufgaben morgen fällig
+  const { data: tasks } = await db.from("tasks").select("id, title, task_assignees(user_id)").eq("status", "offen").eq("due_date", tomorrow);
+  out.tasks = 0;
+  for (const t of tasks ?? []) {
+    const ids = (t.task_assignees as { user_id: string }[]).map((a) => a.user_id);
+    out.tasks += await send(ids, { title: "Morgen fällig", body: t.title, url: "#aufgaben", tag: `task-${t.id}` });
+  }
+  // Termine morgen
+  const from = new Date(tomorrow + "T00:00:00Z"); from.setUTCHours(from.getUTCHours() - 2);
+  const to = new Date(tomorrow + "T23:59:59Z");
+  const { data: evs } = await db.from("events").select("*").gte("starts_at", from.toISOString()).lte("starts_at", to.toISOString());
+  out.events = 0;
+  for (const e of (evs ?? []).filter((e) => berlinParts(new Date(e.starts_at)).date === tomorrow)) {
+    const time = e.all_day ? "" : " um " + new Date(e.starts_at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: TZ }) + " Uhr";
+    out.events += await send(members.map((m) => m.id), { title: `Morgen: ${e.title}`, body: `${e.location ? e.location + " · " : ""}${time.trim() || "ganztägig"}`, url: "#kalender", tag: `event-${e.id}` });
+  }
+  return out;
+}
+
+Deno.serve(async (req) => {
+  if (req.headers.get("x-push-secret") !== Deno.env.get("PUSH_SECRET")) {
+    return new Response("forbidden", { status: 403 });
+  }
+  try {
+    const body = await req.json().catch(() => ({}));
+    const result = body.action === "reminders"
+      ? await reminders(!!body.force)
+      : { sent: await onEvent(body.type, body.record ?? {}, body.actor ?? null) };
+    return Response.json(result);
+  } catch (e) {
+    console.error(e);
+    return Response.json({ error: (e as Error).message }, { status: 500 });
+  }
+});

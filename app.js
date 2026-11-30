@@ -1,0 +1,1000 @@
+/* Ponyhof Manager – App-Logik */
+'use strict';
+{
+const CFG = window.PONYHOF;
+const sb = supabase.createClient(CFG.url, CFG.anonKey, { auth: { persistSession: true, autoRefreshToken: true } });
+const PROFILE_COLS = 'id, display_name, role, active, phone, email, must_change_password, created_at';
+
+/* ---------- Hilfsfunktionen ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const view = $('#view');
+const WD = ['', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+const WDS = ['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+const MON = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const today = () => iso(new Date());
+const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+const isoWd = (s) => ((parse(s).getDay() + 6) % 7) + 1;
+const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
+function fmtDay(s, long) {
+  const t = today();
+  if (s === t) return 'heute';
+  if (s === addDays(t, 1)) return 'morgen';
+  if (s === addDays(t, -1)) return 'gestern';
+  const d = parse(s);
+  return `${(long ? WD : WDS)[isoWd(s)]}, ${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear() !== new Date().getFullYear() ? d.getFullYear() : ''}`;
+}
+const fmtTime = (ts) => new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+const dayOfTs = (ts) => iso(new Date(ts));
+const ago = (s) => { const n = daysBetween(s, today()); return n <= 0 ? 'heute' : n === 1 ? 'gestern' : n < 14 ? `vor ${n} Tagen` : n < 60 ? `vor ${Math.round(n / 7)} Wochen` : `vor ${Math.round(n / 30)} Monaten`; };
+const initials = (n) => String(n || '?').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+const num = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return isNaN(n) ? null : n; };
+const fmtNum = (n) => (n == null ? '–' : String(+(+n).toFixed(2)).replace('.', ','));
+const nextFriday = () => { const t = today(), w = isoWd(t); return w >= 5 ? addDays(t, 5 - w) : addDays(t, 5 - w); };
+
+function toast(msg, err) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (err ? ' err' : '');
+  t.textContent = msg;
+  document.body.append(t);
+  setTimeout(() => t.remove(), err ? 5000 : 3000);
+}
+async function run(p) {
+  const { data, error } = await p;
+  if (error) { toast(error.message || 'Das hat nicht geklappt.', true); throw error; }
+  return data;
+}
+function sheet(title, html, onMount) {
+  const bg = document.createElement('div');
+  bg.className = 'sheet-bg';
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="grab"></div><h3>${esc(title)}</h3>${html}</div>`;
+  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
+  document.addEventListener('keydown', onKey);
+  document.body.append(bg);
+  const root = bg.firstElementChild;
+  $$('[data-close]', root).forEach((b) => (b.onclick = close));
+  onMount?.(root, close);
+  return { root, close };
+}
+function confirmSheet(text, yes, action) {
+  sheet('Bist du sicher?', `<p>${esc(text)}</p><div class="row"><button class="btn ghost grow" data-close>Abbrechen</button><button class="btn warn grow" id="cfYes">${esc(yes)}</button></div>`,
+    (r, close) => { $('#cfYes', r).onclick = async () => { close(); await action(); }; });
+}
+const formData = (form) => Object.fromEntries(new FormData(form).entries());
+
+/* ---------- Zustand ---------- */
+let me = null;
+const S = { people: [], horses: [], slots: [], photoUrls: {} };
+const person = (id) => S.people.find((p) => p.id === id);
+const pname = (id) => person(id)?.display_name ?? 'Unbekannt';
+const horse = (id) => S.horses.find((h) => h.id === id);
+const isAdmin = () => me?.role === 'admin';
+const active = () => S.people.filter((p) => p.active);
+const avatar = (id, sm) => `<span class="avatar${sm ? ' sm' : ''}" aria-hidden="true">${esc(initials(pname(id)))}</span>`;
+const personChip = (id) => `<span class="person">${avatar(id, 1)}${esc(pname(id))}</span>`;
+const peopleOptions = (sel, withEmpty) => (withEmpty ? `<option value="">${esc(withEmpty)}</option>` : '') + active().map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.display_name)}</option>`).join('');
+const horseOptions = (sel, withEmpty) => (withEmpty ? `<option value="">${esc(withEmpty)}</option>` : '') + S.horses.map((h) => `<option value="${h.id}" ${h.id === sel ? 'selected' : ''}>${esc(h.name)}</option>`).join('');
+
+async function loadBase() {
+  const [people, horses, slots] = await Promise.all([
+    run(sb.from('profiles').select(PROFILE_COLS).order('display_name')),
+    run(sb.from('horses').select('*').order('name')),
+    run(sb.from('duty_slots').select('*').order('sort')),
+  ]);
+  S.people = people; S.horses = horses; S.slots = slots;
+  me = people.find((p) => p.id === me.id) || me;
+  await loadPhotos();
+}
+async function loadPhotos() {
+  const paths = S.horses.map((h) => h.photo_path).filter(Boolean);
+  if (!paths.length) return;
+  const { data } = await sb.storage.from('pferde').createSignedUrls(paths, 60 * 60 * 6);
+  (data || []).forEach((d) => { if (d.signedUrl) S.photoUrls[d.path] = d.signedUrl; });
+}
+const horsePic = (h) => (h.photo_path && S.photoUrls[h.photo_path] ? `<img src="${esc(S.photoUrls[h.photo_path])}" alt="${esc(h.name)}">` : esc(h.name[0]));
+
+/* ---------- Anmeldung ---------- */
+function showLogin(msg) {
+  $('#app').hidden = true;
+  const L = $('#login');
+  L.hidden = false;
+  L.innerHTML = `<div class="box"><img src="icon-192.png" alt=""><h1>Ponyhof Manager</h1><p class="muted" style="margin:0 0 18px">Schön, dass du da bist.</p>
+    <form id="lf"><div class="field"><label for="le">E-Mail-Adresse</label><input id="le" name="email" type="email" autocomplete="username" required></div>
+    <div class="field"><label for="lp">Passwort</label><input id="lp" name="password" type="password" autocomplete="current-password" required></div>
+    <button class="btn block big">Anmelden</button><p id="lerr" class="small" style="color:var(--warn);min-height:1.4em">${esc(msg || '')}</p></form>
+    <p class="hint">Noch kein Zugang oder Passwort vergessen? Melde dich bei der Stall-Admin. Sie legt Konten an und kann dein Passwort zurücksetzen.</p></div>`;
+  $('#lf').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = formData(e.target);
+    $('#lerr').textContent = 'Anmeldung läuft …';
+    const { error } = await sb.auth.signInWithPassword({ email: f.email.trim(), password: f.password });
+    if (error) $('#lerr').textContent = /invalid/i.test(error.message) ? 'E-Mail oder Passwort stimmt nicht.' : /banned/i.test(error.message) ? 'Dieses Konto ist gesperrt.' : error.message;
+  };
+}
+function forcePasswordChange() {
+  $('#app').hidden = true;
+  const L = $('#login');
+  L.hidden = false;
+  L.innerHTML = `<div class="box"><h1>Willkommen, ${esc(me.display_name)}!</h1><p class="muted">Bitte leg jetzt dein eigenes Passwort fest. Das Startpasswort gilt danach nicht mehr.</p>
+    <form id="pf"><div class="field"><label for="p1">Neues Passwort (mind. 8 Zeichen)</label><input id="p1" name="p1" type="password" minlength="8" autocomplete="new-password" required></div>
+    <div class="field"><label for="p2">Noch einmal</label><input id="p2" name="p2" type="password" minlength="8" autocomplete="new-password" required></div>
+    <button class="btn block big">Passwort speichern</button><p id="perr" class="small" style="color:var(--warn)"></p></form></div>`;
+  $('#pf').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = formData(e.target);
+    if (f.p1 !== f.p2) return ($('#perr').textContent = 'Die beiden Passwörter sind nicht gleich.');
+    const { error } = await sb.auth.updateUser({ password: f.p1 });
+    if (error) return ($('#perr').textContent = /same|different/i.test(error.message) ? 'Bitte ein anderes Passwort als das Startpasswort wählen.' : error.message);
+    await sb.from('profiles').update({ must_change_password: false }).eq('id', me.id);
+    me.must_change_password = false;
+    start();
+  };
+}
+
+let started = false;
+async function start() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return showLogin();
+  me = { id: session.user.id };
+  const { data: prof } = await sb.from('profiles').select(PROFILE_COLS).eq('id', me.id).maybeSingle();
+  if (!prof || !prof.active) { await sb.auth.signOut(); return showLogin('Dieses Konto ist nicht freigeschaltet.'); }
+  me = prof;
+  if (me.must_change_password) return forcePasswordChange();
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  $('#meBtn').textContent = initials(me.display_name);
+  $('#meBtn').onclick = () => (location.hash = '#profil');
+  await loadBase();
+  if (!started) { started = true; listenRealtime(); window.addEventListener('hashchange', route); }
+  route();
+  refreshChatBadge();
+  syncPushSubscription();
+}
+sb.auth.onAuthStateChange((ev) => {
+  if (ev === 'SIGNED_IN' && !me?.display_name) start();
+  if (ev === 'SIGNED_OUT') { me = null; showLogin(); }
+});
+
+/* ---------- Router ---------- */
+const ROUTES = {};
+let current = '';
+async function route() {
+  const [name, arg] = (location.hash.slice(1) || 'start').split('/');
+  const r = ROUTES[name] ? name : 'start';
+  const next = r + (arg ? '/' + arg : '');
+  if (next !== current) $$('.sheet-bg').forEach((x) => x.remove());
+  current = next;
+  const tab = { kalender: 'mehr', pferde: 'mehr', pferd: 'mehr', wuensche: 'mehr', hof: 'mehr', team: 'mehr', profil: 'mehr' }[r] || r;
+  $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.t === tab));
+  try { await ROUTES[r](arg); } catch (e) { console.error(e); view.innerHTML = `<div class="card alert">Da ist etwas schiefgelaufen. Lade die App neu.<br><span class="tiny">${esc(e.message || '')}</span></div>`; }
+}
+const rerender = () => route();
+function head(title, sub) { $('#hTitle').textContent = title; $('#hSub').textContent = sub || ''; }
+
+/* ---------- Start ---------- */
+ROUTES.start = async () => {
+  const t = today();
+  const hour = new Date().getHours();
+  head(`${hour < 11 ? 'Guten Morgen' : hour < 18 ? 'Hallo' : 'Guten Abend'}, ${me.display_name}`, `${WD[isoWd(t)]}, ${parse(t).getDate()}. ${MON[parse(t).getMonth()]}`);
+  const fri = nextFriday();
+  const wdates = [...new Set(S.slots.filter((s) => s.active).map((s) => addDays(fri, s.weekday - 5)))];
+  const month = t.slice(0, 7);
+  const lastDay = iso(new Date(parse(t).getFullYear(), parse(t).getMonth() + 1, 0));
+  const rentSoon = daysBetween(t, lastDay) <= 4;
+  const [help, tasks, events, abs, hof, asg, rent, parts] = await Promise.all([
+    run(sb.from('help_requests').select('*').gte('date', t).neq('status', 'zurückgezogen').order('date').order('created_at')),
+    run(sb.from('tasks').select('*, task_assignees(user_id)').eq('status', 'offen').order('due_date', { nullsFirst: false })),
+    run(sb.from('events').select('*').gte('starts_at', new Date(new Date().setHours(0, 0, 0, 0)).toISOString()).order('starts_at').limit(4)),
+    run(sb.from('absences').select('*').lte('start_date', addDays(t, 6)).gte('end_date', t).order('start_date')),
+    run(sb.from('hof_log').select('*').order('date', { ascending: false }).limit(60)),
+    wdates.length ? run(sb.from('duty_assignments').select('*').in('date', wdates)) : [],
+    rentSoon ? run(sb.from('rent_payments').select('user_id').eq('month', month)) : [],
+    run(sb.from('event_participants').select('event_id')),
+  ]);
+  const rentPaid = rent.some((x) => x.user_id === me.id);
+  const mine = tasks.filter((x) => x.task_assignees.some((a) => a.user_id === me.id));
+  const needPeople = tasks.filter((x) => x.self_signup && x.task_assignees.length < x.people_needed && (!x.due_date || x.due_date <= addDays(t, 7)));
+  const lastFeed = hof.find((x) => x.kind === 'futter'), lastMist = hof.find((x) => x.kind === 'mist');
+  const absentToday = abs.filter((a) => a.start_date <= t);
+  const pushBox = pushState();
+
+  view.innerHTML = `
+  ${pushBox}
+  ${rentSoon ? `<div class="card ${rentPaid ? 'soft' : 'alert'}" style="margin-top:14px"><b>Stallmiete ${MON[parse(t).getMonth()]}</b><div class="small">${rentPaid ? 'Ist bei dir erledigt. Danke!' : `Bitte bis ${fmtDay(lastDay, 1)} passend bereithalten.`}</div></div>` : ''}
+  <button class="btn big block" id="helpBtn" style="margin-top:14px">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v3M5.6 5.6l2.1 2.1M3 12h3M18.4 5.6l-2.1 2.1M21 12h-3"/><path d="M8 21h8M9 17h6a5 5 0 1 0-6 0Z"/></svg>
+    Kann heute jemand für mich?</button>
+  ${help.length ? `<h2>Hilfe gesucht</h2>${help.map(helpCard).join('')}` : ''}
+
+  <div class="sectionhead"><h2>Dieses Wochenende</h2><a href="#dienste">Alle Dienste</a></div>
+  <div class="weekend-mini">${S.slots.filter((s) => s.active).map((s) => {
+    const d = addDays(fri, s.weekday - 5); const a = asg.find((x) => x.slot_id === s.id && x.date === d);
+    return `<a href="#dienste" class="${a ? '' : 'free'}"><b>${esc(s.label)}</b>${a ? esc(pname(a.user_id)) : 'noch frei'}</a>`;
+  }).join('') || '<p class="empty">Keine Dienstzeiten angelegt.</p>'}</div>
+
+  <div class="sectionhead"><h2>Meine Aufgaben</h2><a href="#aufgaben">Alle</a></div>
+  <div class="card">${mine.length ? `<div class="list">${mine.slice(0, 5).map(taskRow).join('')}</div>` : '<p class="empty">Gerade nichts für dich.</p>'}
+  ${needPeople.length ? `<p class="hint" style="margin-top:10px">${needPeople.length} ${needPeople.length === 1 ? 'Aufgabe sucht' : 'Aufgaben suchen'} noch Leute. <a href="#aufgaben">Ansehen</a></p>` : ''}</div>
+
+  <div class="sectionhead"><h2>Nächste Termine</h2><a href="#kalender">Kalender</a></div>
+  <div class="card">${events.length ? `<div class="list">${events.map((e) => `<div class="row" data-sev="${e.id}" style="cursor:pointer"><div class="grow"><b>${esc(e.title)}</b>${e.horse_id ? ` <span class="tag">${esc(horse(e.horse_id)?.name || '')}</span>` : ''}<div class="small muted">${fmtDay(dayOfTs(e.starts_at), 1)}${e.all_day ? '' : ', ' + fmtTime(e.starts_at) + ' Uhr'}${e.location ? ' · ' + esc(e.location) : ''}${(() => { const n = parts.filter((p) => p.event_id === e.id).length; return n ? ` · ${n} dabei` : ''; })()}</div></div></div>`).join('')}</div>` : '<p class="empty">Keine Termine eingetragen.</p>'}
+  ${absentToday.length ? `<p class="hint" style="margin-top:10px">Heute nicht im Stall: ${absentToday.map((a) => esc(pname(a.user_id))).join(', ')}</p>` : ''}</div>
+
+  <h2>Hof</h2>
+  <div class="grid2">
+    <div class="card" style="margin:0"><div class="small muted">Futter bestellt</div><b>${lastFeed ? ago(lastFeed.date) : 'noch nie'}</b><div class="tiny muted">${lastFeed ? esc([lastFeed.title, lastFeed.amount].filter(Boolean).join(', ')) : ''}</div></div>
+    <div class="card" style="margin:0"><div class="small muted">Mist abgeholt</div><b>${lastMist ? ago(lastMist.date) : 'noch nie'}</b><div class="tiny muted">${lastMist ? fmtDay(lastMist.date) : ''}</div></div>
+  </div>
+
+  <div class="sectionhead"><h2>Unsere Pferdebande</h2><a href="#pferde">Alle</a></div>
+  <div class="horses">${S.horses.map(horseTile).join('')}</div>`;
+
+  $('#helpBtn').onclick = helpSheet;
+  $$('[data-sev]').forEach((b) => (b.onclick = () => eventDetail(events.find((e) => e.id === b.dataset.sev))));
+  bindHelp(view);
+  bindTasks(view);
+  bindPushBox(view);
+};
+const horseTile = (h) => `<a class="horse" href="#pferd/${h.id}"><div class="pic">${horsePic(h)}</div><div class="t"><b>${esc(h.name)}</b><span class="small muted">${esc(h.owner_id ? pname(h.owner_id) : 'ohne Besitzer')}</span></div></a>`;
+
+function helpCard(r) {
+  const h = horse(r.horse_id);
+  const taken = r.status === 'übernommen';
+  return `<div class="card ${taken ? 'soft' : 'alert'}"><div class="row top">${avatar(r.created_by)}<div class="grow">
+    <b>${esc(pname(r.created_by))}</b>${h ? ` <span class="tag">${esc(h.name)}</span>` : ''} <span class="small muted">· ${fmtDay(r.date)}</span>
+    <div>${esc(r.what)}</div>
+    ${taken ? `<div class="small" style="margin-top:6px;color:var(--ok)"><b>${esc(pname(r.taken_by))}</b> übernimmt. Danke!</div>` : ''}</div></div>
+    ${!taken ? `<div class="row" style="margin-top:10px">${r.created_by === me.id || isAdmin() ? `<button class="btn ghost sm" data-help-withdraw="${r.id}">Zurückziehen</button>` : ''}${r.created_by !== me.id ? `<button class="btn grow" data-help-take="${r.id}">Mach ich</button>` : '<span class="small muted grow">Alle wurden benachrichtigt.</span>'}</div>` : ''}</div>`;
+}
+function bindHelp(root) {
+  $$('[data-help-take]', root).forEach((b) => (b.onclick = async () => { await run(sb.rpc('take_help_request', { rid: b.dataset.helpTake })); toast('Danke! Die anderen wissen Bescheid.'); rerender(); }));
+  $$('[data-help-withdraw]', root).forEach((b) => (b.onclick = async () => { await run(sb.from('help_requests').update({ status: 'zurückgezogen' }).eq('id', b.dataset.helpWithdraw)); rerender(); }));
+}
+function helpSheet() {
+  const myHorse = S.horses.find((h) => h.owner_id === me.id);
+  const quick = ['Füttern morgens', 'Füttern abends', 'Rausbringen', 'Reinholen', 'Decke wechseln', 'Misten'];
+  sheet('Kann heute jemand?', `<form id="hf">
+    <div class="field"><label for="hh">Für welches Pferd?</label><select id="hh" name="horse_id">${horseOptions(myHorse?.id, 'Kein bestimmtes Pferd')}</select></div>
+    <div class="field"><label>Wann?</label><div class="chips" id="hdc"><button type="button" class="chip on" data-d="${today()}">Heute</button><button type="button" class="chip" data-d="${addDays(today(), 1)}">Morgen</button><input type="date" id="hdate" name="date" value="${today()}" style="width:auto;min-height:36px;padding:4px 10px"></div></div>
+    <div class="field"><label for="hw">Was ist zu tun?</label><div class="chips" style="margin-bottom:8px">${quick.map((q) => `<button type="button" class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+    <textarea id="hw" name="what" required placeholder="z. B. Bitte abends füttern und Decke drauf, ich schaffe es nicht vor 21 Uhr."></textarea></div>
+    <button class="btn block big">An alle senden</button><p class="hint">Alle im Stall bekommen eine Push-Nachricht. Wer übernimmt, tippt auf „Mach ich“.</p></form>`, (r, close) => {
+    $$('[data-d]', r).forEach((b) => (b.onclick = () => { $('#hdate', r).value = b.dataset.d; $$('[data-d]', r).forEach((x) => x.classList.toggle('on', x === b)); }));
+    $$('[data-q]', r).forEach((b) => (b.onclick = () => { const t = $('#hw', r); t.value = t.value ? t.value.replace(/\s*$/, ', ') + b.dataset.q : b.dataset.q; }));
+    $('#hf', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      await run(sb.from('help_requests').insert({ horse_id: f.horse_id || null, date: f.date || today(), what: f.what.trim() }));
+      close(); toast('Gesendet. Alle wurden benachrichtigt.'); rerender();
+    };
+  });
+}
+
+/* ---------- Dienste ---------- */
+let dutyWeek = 0;
+ROUTES.dienste = async () => {
+  head('Wochenend-Dienste', 'Abstimmen, übernehmen, tauschen');
+  const fri = addDays(nextFriday(), 7 * dutyWeek);
+  const slots = S.slots.filter((s) => s.active).map((s) => ({ ...s, date: addDays(fri, s.weekday - 5) }));
+  const dates = [...new Set(slots.map((s) => s.date))];
+  const since = addDays(today(), -56);
+  const [votes, asg, abs, history] = await Promise.all([
+    dates.length ? run(sb.from('duty_votes').select('*').in('date', dates)) : [],
+    dates.length ? run(sb.from('duty_assignments').select('*').in('date', dates)) : [],
+    run(sb.from('absences').select('*').lte('start_date', addDays(fri, 2)).gte('end_date', fri)),
+    run(sb.from('duty_assignments').select('user_id').gte('date', since).lte('date', today())),
+  ]);
+  const people = active();
+  const voted = people.filter((p) => slots.every((s) => votes.some((v) => v.user_id === p.id && v.slot_id === s.id && v.date === s.date)));
+  const tabs = [0, 1, 2, 3].map((i) => { const f = addDays(nextFriday(), 7 * i); const d = parse(f); return `<button class="chip ${i === dutyWeek ? 'on' : ''}" data-w="${i}">${i === 0 ? 'Dieses' : i === 1 ? 'Nächstes' : `${d.getDate()}.${d.getMonth() + 1}.`}${i < 2 ? ' WE' : ''}</button>`; }).join('');
+  const counts = Object.fromEntries(people.map((p) => [p.id, 0]));
+  history.forEach((h) => { if (h.user_id in counts) counts[h.user_id]++; });
+
+  view.innerHTML = `<div class="chips" style="margin-top:14px">${tabs}</div>
+  <p class="small muted">${voted.length} von ${people.length} haben abgestimmt${voted.some((p) => p.id === me.id) ? '' : '. <b style="color:var(--warn)">Du fehlst noch.</b>'}</p>
+  ${slots.map((s) => {
+    const a = asg.find((x) => x.slot_id === s.id && x.date === s.date);
+    const v = votes.filter((x) => x.slot_id === s.id && x.date === s.date);
+    const myV = v.find((x) => x.user_id === me.id)?.answer;
+    const absent = abs.filter((x) => x.start_date <= s.date && x.end_date >= s.date).map((x) => x.user_id);
+    const by = (ans) => people.filter((p) => (ans === 'keine' ? !v.some((x) => x.user_id === p.id) : v.some((x) => x.user_id === p.id && x.answer === ans)));
+    return `<div class="card slot"><div class="row spread"><h3>${esc(s.label)}</h3><span class="small muted">${fmtDay(s.date)} · ${String(s.start_time).slice(0, 5)}</span></div>
+      <div class="who">${a ? `${avatar(a.user_id)}<div class="grow"><b>${esc(pname(a.user_id))}</b><div class="tiny muted">macht den Dienst</div></div>${a.user_id === me.id || isAdmin() ? `<button class="btn ghost sm" data-unassign="${s.id}|${s.date}">${a.user_id === me.id ? 'Abgeben' : 'Entfernen'}</button>` : ''}`
+        : `<span class="tag warn">Noch frei</span><span class="grow"></span><button class="btn sm" data-take="${s.id}|${s.date}">Ich übernehme</button>`}</div>
+      <label>Kannst du?</label><div class="seg" data-vote="${s.id}|${s.date}">${['ja', 'vielleicht', 'nein'].map((x) => `<button type="button" class="${x} ${myV === x ? 'on' : ''}" data-a="${x}">${{ ja: 'Ja', vielleicht: 'Vielleicht', nein: 'Nein' }[x]}</button>`).join('')}</div>
+      <div class="votes">${['ja', 'vielleicht', 'nein', 'keine'].map((ans) => by(ans).map((p) => `<span><i class="dot ${ans}"></i>${esc(p.display_name)}${absent.includes(p.id) ? ' (abwesend)' : ''}</span>`).join('')).join('')}</div>
+      ${isAdmin() ? `<div class="row" style="margin-top:12px"><select data-assign="${s.id}|${s.date}" aria-label="Einteilen"><option value="">Einteilen …</option>${[...by('ja'), ...by('vielleicht'), ...by('keine'), ...by('nein')].map((p) => `<option value="${p.id}">${esc(p.display_name)}${v.find((x) => x.user_id === p.id) ? ' · ' + v.find((x) => x.user_id === p.id).answer : ''}</option>`).join('')}</select></div>` : ''}
+    </div>`;
+  }).join('') || '<p class="empty">Es sind keine Dienstzeiten angelegt.</p>'}
+  <h2>Wer hat wie oft?</h2>
+  <div class="card"><p class="small muted" style="margin-top:0">Dienste in den letzten 8 Wochen</p>${people.sort((x, y) => counts[y.id] - counts[x.id]).map((p) => `<div class="row" style="margin:6px 0">${avatar(p.id, 1)}<span class="grow">${esc(p.display_name)}</span><b>${counts[p.id]}</b></div>`).join('')}</div>
+  ${isAdmin() ? '<button class="btn ghost block" id="slotEdit">Dienstzeiten bearbeiten</button>' : ''}
+  <p class="hint">Mittwochs um 18 Uhr kommt eine Erinnerung an alle, die noch nicht abgestimmt haben. Donnerstags werden offene Dienste gemeldet, und am Abend vor deinem Dienst wirst du erinnert.</p>`;
+
+  $$('[data-w]').forEach((b) => (b.onclick = () => { dutyWeek = +b.dataset.w; rerender(); }));
+  $$('[data-vote]').forEach((g) => $$('button', g).forEach((b) => (b.onclick = async () => {
+    const [slot_id, date] = g.dataset.vote.split('|');
+    await run(sb.from('duty_votes').upsert({ slot_id, date, user_id: me.id, answer: b.dataset.a, updated_at: new Date().toISOString() }));
+    rerender();
+  })));
+  $$('[data-take]').forEach((b) => (b.onclick = async () => { const [slot_id, date] = b.dataset.take.split('|'); await run(sb.from('duty_assignments').insert({ slot_id, date, user_id: me.id })); toast('Eingetragen. Danke!'); rerender(); }));
+  $$('[data-unassign]').forEach((b) => (b.onclick = async () => { const [slot_id, date] = b.dataset.unassign.split('|'); await run(sb.from('duty_assignments').delete().eq('slot_id', slot_id).eq('date', date)); rerender(); }));
+  $$('[data-assign]').forEach((s) => (s.onchange = async () => {
+    if (!s.value) return;
+    const [slot_id, date] = s.dataset.assign.split('|');
+    await run(sb.from('duty_assignments').delete().eq('slot_id', slot_id).eq('date', date));
+    await run(sb.from('duty_assignments').insert({ slot_id, date, user_id: s.value }));
+    toast(`${pname(s.value)} ist eingeteilt und wird benachrichtigt.`); rerender();
+  }));
+  $('#slotEdit')?.addEventListener('click', slotEditor);
+};
+function slotEditor() {
+  const row = (s) => `<div class="card" data-slot="${s.id || ''}"><div class="field"><label>Name</label><input name="label" value="${esc(s.label || '')}" placeholder="z. B. Samstagmorgen"></div>
+    <div class="grid2"><div><label>Tag</label><select name="weekday">${[5, 6, 7].map((d) => `<option value="${d}" ${s.weekday === d ? 'selected' : ''}>${WD[d]}</option>`).join('')}</select></div>
+    <div><label>Uhrzeit</label><input type="time" name="start_time" value="${String(s.start_time || '08:00').slice(0, 5)}"></div></div>
+    <label class="check"><input type="checkbox" name="active" ${s.active !== false ? 'checked' : ''}> aktiv</label></div>`;
+  sheet('Dienstzeiten', `<div id="sl">${S.slots.map(row).join('')}</div><button class="btn ghost block" id="slAdd">Dienstzeit hinzufügen</button><br><br><button class="btn block" id="slSave">Speichern</button>`, (r, close) => {
+    $('#slAdd', r).onclick = () => $('#sl', r).insertAdjacentHTML('beforeend', row({ weekday: 6 }));
+    $('#slSave', r).onclick = async () => {
+      const rows = $$('[data-slot]', r).map((c, i) => ({ id: c.dataset.slot || undefined, label: $('[name=label]', c).value.trim(), weekday: +$('[name=weekday]', c).value, start_time: $('[name=start_time]', c).value, active: $('[name=active]', c).checked, sort: i + 1 })).filter((x) => x.label);
+      for (const x of rows) { if (x.id) await run(sb.from('duty_slots').update(x).eq('id', x.id)); else { delete x.id; await run(sb.from('duty_slots').insert(x)); } }
+      S.slots = await run(sb.from('duty_slots').select('*').order('sort'));
+      close(); toast('Dienstzeiten gespeichert.'); rerender();
+    };
+  });
+}
+
+/* ---------- Aufgaben ---------- */
+let taskFilter = 'meine';
+const REC = { none: 'einmalig', daily: 'täglich', weekly: 'jede Woche', biweekly: 'alle 2 Wochen', monthly: 'jeden Monat' };
+const CATN = { stall: 'Stall', pferd: 'Pferd', hof: 'Hof' };
+let taskCache = [];
+function taskRow(t) {
+  const ids = t.task_assignees.map((a) => a.user_id);
+  const isMine = ids.includes(me.id);
+  const overdue = t.status === 'offen' && t.due_date && t.due_date < today();
+  const canEdit = isAdmin() || t.created_by === me.id;
+  const free = t.people_needed - ids.length;
+  return `<div class="task ${t.status === 'erledigt' ? 'done' : ''}">
+    <button class="cb ${t.status === 'erledigt' ? 'done' : ''}" data-done="${t.id}" aria-label="Erledigt">${t.status === 'erledigt' ? '✓' : ''}</button>
+    <div class="grow"><div class="row spread top"><b class="title">${esc(t.title)}</b>${canEdit ? `<button class="btn ghost sm" data-edit="${t.id}" aria-label="Bearbeiten">…</button>` : ''}</div>
+      <div class="small muted">${t.due_date ? `<span ${overdue ? 'style="color:var(--warn);font-weight:600"' : ''}>${overdue ? 'überfällig seit ' : 'fällig '}${fmtDay(t.due_date)}</span> · ` : ''}${REC[t.recurrence]}${t.category !== 'stall' ? ` · ${CATN[t.category]}` : ''}${t.horse_id ? ' · ' + esc(horse(t.horse_id)?.name || '') : ''}</div>
+      ${t.description ? `<div class="small" style="margin-top:4px">${esc(t.description)}</div>` : ''}
+      ${t.status === 'erledigt' ? `<div class="tiny muted" style="margin-top:4px">erledigt von ${esc(pname(t.done_by))}</div>` : `
+      <div class="ppl">${ids.map(personChip).join('')}${free > 0 ? `<span class="tag ${ids.length ? '' : 'warn'}">${free === 1 ? 'noch 1 Person' : `noch ${free} Personen`}</span>` : ''}</div>
+      <div class="row" style="margin-top:8px">${isMine ? `<button class="btn ghost sm" data-leave="${t.id}">Austragen</button>` : t.self_signup && free > 0 ? `<button class="btn light sm" data-join="${t.id}">Ich mach's</button>` : ''}</div>`}
+    </div></div>`;
+}
+function bindTasks(root) {
+  $$('[data-done]', root).forEach((b) => (b.onclick = async () => {
+    const t = taskCache.find((x) => x.id === b.dataset.done);
+    const done = !b.classList.contains('done');
+    await run(sb.rpc('task_set_done', { tid: b.dataset.done, done }));
+    if (done) toast(t && t.recurrence !== 'none' ? 'Erledigt. Die nächste ist schon angelegt.' : 'Erledigt!');
+    rerender();
+  }));
+  $$('[data-join]', root).forEach((b) => (b.onclick = async () => { await run(sb.rpc('task_signup', { tid: b.dataset.join, join_task: true })); toast('Eingetragen.'); rerender(); }));
+  $$('[data-leave]', root).forEach((b) => (b.onclick = async () => { await run(sb.rpc('task_signup', { tid: b.dataset.leave, join_task: false })); rerender(); }));
+  $$('[data-edit]', root).forEach((b) => (b.onclick = () => taskForm(taskCache.find((x) => x.id === b.dataset.edit))));
+}
+ROUTES.aufgaben = async () => {
+  head('Aufgaben', 'Wer macht was?');
+  const all = await run(sb.from('tasks').select('*, task_assignees(user_id)').order('due_date', { nullsFirst: false }).order('created_at'));
+  taskCache = all;
+  const open = all.filter((t) => t.status === 'offen');
+  const lists = {
+    meine: open.filter((t) => t.task_assignees.some((a) => a.user_id === me.id)),
+    offen: open,
+    frei: open.filter((t) => t.self_signup && t.task_assignees.length < t.people_needed),
+    erledigt: all.filter((t) => t.status === 'erledigt').sort((a, b) => (b.done_at || '').localeCompare(a.done_at || '')).slice(0, 30),
+  };
+  const names = { meine: 'Meine', frei: 'Sucht Leute', offen: 'Alle offenen', erledigt: 'Erledigt' };
+  view.innerHTML = `<div class="row spread" style="margin-top:14px"><div class="chips">${Object.keys(names).map((k) => `<button class="chip ${k === taskFilter ? 'on' : ''}" data-f="${k}">${names[k]} <span class="muted">${lists[k].length}</span></button>`).join('')}</div></div>
+    <button class="btn block" id="newTask" style="margin:10px 0 14px">Neue Aufgabe</button>
+    <div class="card"><div class="list">${lists[taskFilter].map(taskRow).join('') || `<p class="empty">${taskFilter === 'meine' ? 'Du hast gerade keine Aufgaben. Unter „Sucht Leute“ findest du welche zum Eintragen.' : 'Nichts da.'}</p>`}</div></div>`;
+  $$('[data-f]').forEach((b) => (b.onclick = () => { taskFilter = b.dataset.f; rerender(); }));
+  $('#newTask').onclick = () => taskForm();
+  bindTasks(view);
+};
+function taskForm(t, preset = {}) {
+  const editing = !!t;
+  t = t || { title: '', description: '', category: preset.category || 'stall', due_date: '', recurrence: 'none', people_needed: 1, self_signup: true, task_assignees: [] };
+  const ids = t.task_assignees.map((a) => a.user_id);
+  sheet(editing ? 'Aufgabe bearbeiten' : 'Neue Aufgabe', `<form id="tf">
+    <div class="field"><label for="tt">Was ist zu tun?</label><input id="tt" name="title" required value="${esc(t.title)}" placeholder="z. B. Tränken sauber machen"></div>
+    <div class="field"><label for="td">Details (optional)</label><textarea id="td" name="description">${esc(t.description || '')}</textarea></div>
+    <div class="grid2"><div class="field"><label for="tc">Bereich</label><select id="tc" name="category">${Object.entries(CATN).filter(([k]) => k !== 'hof' || isAdmin()).map(([k, v]) => `<option value="${k}" ${t.category === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <div class="field"><label for="th">Pferd</label><select id="th" name="horse_id">${horseOptions(t.horse_id, '–')}</select></div></div>
+    <div class="grid2"><div class="field"><label for="tdd">Fällig am</label><input id="tdd" type="date" name="due_date" value="${esc(t.due_date || '')}"></div>
+    <div class="field"><label for="tr">Wiederholen</label><select id="tr" name="recurrence">${Object.entries(REC).map(([k, v]) => `<option value="${k}" ${t.recurrence === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+    <div class="field"><label for="tn">Wie viele Leute braucht es?</label><input id="tn" type="number" min="1" max="20" name="people_needed" value="${t.people_needed}"></div>
+    <label class="check"><input type="radio" name="mode" value="self" ${t.self_signup ? 'checked' : ''}> Jeder kann sich selbst eintragen</label>
+    <label class="check"><input type="radio" name="mode" value="fixed" ${!t.self_signup ? 'checked' : ''}> Ich teile Leute fest ein</label>
+    <div class="field" style="margin-top:8px"><label>Eingetragen</label>${active().map((p) => `<label class="check"><input type="checkbox" name="who" value="${p.id}" ${ids.includes(p.id) ? 'checked' : ''}> ${esc(p.display_name)}</label>`).join('')}</div>
+    <p class="hint">Wiederkehrende Aufgaben legen sich automatisch neu an, sobald sie abgehakt sind. Fest eingeteilte Personen bleiben dabei eingetragen.</p>
+    <button class="btn block big">${editing ? 'Speichern' : 'Aufgabe anlegen'}</button>
+    ${editing ? '<br><button type="button" class="btn ghost block" id="tdel" style="margin-top:8px">Aufgabe löschen</button>' : ''}</form>`, (r, close) => {
+    $('#tf', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      const who = $$('[name=who]:checked', r).map((c) => c.value);
+      const row = { title: f.title.trim(), description: f.description.trim() || null, category: f.category, horse_id: f.horse_id || null, due_date: f.due_date || null, recurrence: f.recurrence, people_needed: Math.max(1, +f.people_needed || 1, who.length), self_signup: f.mode === 'self' };
+      let id = t.id;
+      if (editing) await run(sb.from('tasks').update(row).eq('id', id));
+      else id = (await run(sb.from('tasks').insert(row).select('id').single())).id;
+      const add = who.filter((x) => !ids.includes(x)), del = ids.filter((x) => !who.includes(x));
+      if (add.length) await run(sb.from('task_assignees').insert(add.map((user_id) => ({ task_id: id, user_id }))));
+      if (del.length) await run(sb.from('task_assignees').delete().eq('task_id', id).in('user_id', del));
+      close(); toast(editing ? 'Gespeichert.' : 'Aufgabe angelegt.'); rerender();
+    };
+    $('#tdel', r)?.addEventListener('click', () => { close(); confirmSheet(`„${t.title}“ löschen?`, 'Löschen', async () => { await run(sb.from('tasks').delete().eq('id', t.id)); rerender(); }); });
+  });
+}
+
+/* ---------- Chat ---------- */
+let chatConvs = [];
+async function loadConvs() {
+  const [convs, members, last, reads] = await Promise.all([
+    run(sb.from('conversations').select('*')),
+    run(sb.from('conversation_members').select('*')),
+    run(sb.from('messages').select('conversation_id, sender_id, content, created_at').order('created_at', { ascending: false }).limit(300)),
+    run(sb.from('chat_reads').select('*').eq('user_id', me.id)),
+  ]);
+  chatConvs = convs.map((c) => {
+    const msgs = last.filter((m) => m.conversation_id === c.id);
+    const read = reads.find((x) => x.conversation_id === c.id)?.last_read_at || '1970-01-01';
+    const other = c.kind === 'direct' ? members.find((m) => m.conversation_id === c.id && m.user_id !== me.id)?.user_id : null;
+    return { ...c, other, title: c.kind === 'group' ? c.title || 'Stallchat' : pname(other), last: msgs[0], unread: msgs.filter((m) => m.created_at > read && m.sender_id !== me.id).length };
+  }).sort((a, b) => (a.kind === 'group' ? -1 : b.kind === 'group' ? 1 : (b.last?.created_at || '').localeCompare(a.last?.created_at || '')));
+  return chatConvs;
+}
+async function refreshChatBadge() {
+  try {
+    await loadConvs();
+    const n = chatConvs.reduce((s, c) => s + c.unread, 0);
+    const b = $('#chatBadge'); b.hidden = !n; b.textContent = n > 9 ? '9+' : n;
+    if (navigator.setAppBadge) n ? navigator.setAppBadge(n).catch(() => {}) : navigator.clearAppBadge().catch(() => {});
+  } catch (e) { /* still */ }
+}
+ROUTES.chat = async (cid) => {
+  if (cid) return chatView(cid);
+  head('Chat', 'Gruppe und Einzelchats');
+  await loadConvs();
+  view.innerHTML = `<div class="card" style="margin-top:14px"><div class="list">${chatConvs.map((c) => `<a href="#chat/${c.id}" class="row" style="text-decoration:none;color:inherit">
+      ${c.kind === 'group' ? '<span class="avatar" style="background:var(--green);color:#fff">#</span>' : avatar(c.other)}
+      <div class="grow"><div class="row spread"><b>${esc(c.title)}</b><span class="tiny muted">${c.last ? (dayOfTs(c.last.created_at) === today() ? fmtTime(c.last.created_at) : fmtDay(dayOfTs(c.last.created_at))) : ''}</span></div>
+      <div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${c.last ? esc((c.last.sender_id === me.id ? 'Du: ' : c.kind === 'group' ? pname(c.last.sender_id) + ': ' : '') + c.last.content) : 'Noch keine Nachrichten'}</div></div>
+      ${c.unread ? `<span class="tag warn">${c.unread}</span>` : ''}</a>`).join('')}</div></div>
+    <h2>Nachricht an …</h2><div class="card"><div class="list">${active().filter((p) => p.id !== me.id).map((p) => `<button class="row" data-dm="${p.id}" style="width:100%;background:none;border:0;text-align:left;cursor:pointer">${avatar(p.id)}<span class="grow">${esc(p.display_name)}</span></button>`).join('') || '<p class="empty">Noch keine weiteren Mitglieder.</p>'}</div></div>`;
+  $$('[data-dm]').forEach((b) => (b.onclick = async () => { const id = await run(sb.rpc('open_direct_chat', { other: b.dataset.dm })); location.hash = '#chat/' + id; }));
+};
+async function chatView(cid) {
+  if (!chatConvs.length) await loadConvs();
+  const c = chatConvs.find((x) => x.id === cid);
+  head(c ? c.title : 'Chat', c?.kind === 'group' ? `${active().length} Mitglieder` : 'Einzelchat');
+  const msgs = (await run(sb.from('messages').select('*').eq('conversation_id', cid).order('created_at', { ascending: false }).limit(150))).reverse();
+  view.innerHTML = `<div class="chatview"><a href="#chat" class="small" style="margin:12px 0 6px;display:inline-block">‹ Alle Chats</a><div class="msgs" id="msgs"></div>
+    <form class="composer" id="cf"><textarea id="ct" rows="1" placeholder="Nachricht" aria-label="Nachricht" required></textarea><button class="btn" aria-label="Senden"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 20 21 12 3 4v6l12 2-12 2z"/></svg></button></form></div>`;
+  const box = $('#msgs');
+  let lastDay = '';
+  const add = (m) => {
+    if (box.querySelector(`[data-id="${m.id}"]`)) return;
+    const d = dayOfTs(m.created_at);
+    if (d !== lastDay) { box.insertAdjacentHTML('beforeend', `<div class="daysep">${fmtDay(d, 1)}</div>`); lastDay = d; }
+    const mine = m.sender_id === me.id;
+    box.insertAdjacentHTML('beforeend', `<div class="msg ${mine ? 'me' : ''}" data-id="${m.id}">${!mine && c?.kind === 'group' ? `<span class="who">${esc(pname(m.sender_id))}</span>` : ''}${esc(m.content)}<time>${fmtTime(m.created_at)}</time></div>`);
+  };
+  msgs.forEach(add);
+  if (!msgs.length) box.innerHTML = '<p class="empty" style="text-align:center">Noch keine Nachrichten. Schreib die erste!</p>';
+  const toBottom = () => window.scrollTo(0, document.body.scrollHeight);
+  toBottom();
+  markRead(cid);
+  const ta = $('#ct');
+  ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; };
+  ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !/Mobi/.test(navigator.userAgent)) { e.preventDefault(); $('#cf').requestSubmit(); } };
+  $('#cf').onsubmit = async (e) => {
+    e.preventDefault();
+    const text = ta.value.trim();
+    if (!text) return;
+    ta.value = ''; ta.style.height = '';
+    const m = await run(sb.from('messages').insert({ conversation_id: cid, content: text }).select().single());
+    if (box.querySelector('.empty')) box.innerHTML = '';
+    add(m); toBottom(); markRead(cid);
+  };
+  chatView.onMessage = (m) => { if (m.conversation_id === cid && current === 'chat/' + cid) { if (box.querySelector('.empty')) box.innerHTML = ''; add(m); toBottom(); markRead(cid); return true; } };
+}
+async function markRead(cid) {
+  await sb.from('chat_reads').upsert({ conversation_id: cid, user_id: me.id, last_read_at: new Date().toISOString() });
+  refreshChatBadge();
+}
+
+/* ---------- Echtzeit ---------- */
+function listenRealtime() {
+  sb.channel('app')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) => { if (!chatView.onMessage?.(p.new)) refreshChatBadge(); if (current === 'chat') rerender(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'help_requests' }, () => { if (current === 'start') rerender(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'duty_assignments' }, () => { if (current === 'dienste') rerender(); })
+    .subscribe();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) { refreshChatBadge(); if (['start', 'dienste', 'aufgaben'].includes(current)) rerender(); } });
+}
+
+/* ---------- Mehr ---------- */
+ROUTES.mehr = async () => {
+  head('Mehr', 'Alles rund um den Stall');
+  const tile = (href, svg, t, s) => `<a class="tile" href="${href}">${svg}<b>${t}</b><small>${s}</small></a>`;
+  const I = {
+    cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+    horse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M7 21v-6l-3-3 3-6 3-2 1 2 5 1 4 5-2 2-3-2-2 2v7"/></svg>',
+    wish: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
+    hof: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 20V9l9-5 9 5v11"/><path d="M8 20v-7h8v7M8 13l8 7M16 13l-8 7"/></svg>',
+    team: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.2-5.5 6.5-5.5s6 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.6.2 4.2 2 4.5 4.5"/></svg>',
+    me: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6"/></svg>',
+  };
+  view.innerHTML = `<div class="grid2" style="margin-top:14px">
+    ${tile('#kalender', I.cal, 'Kalender', 'Termine & Abwesenheiten')}
+    ${tile('#pferde', I.horse, 'Pferde', 'Fütterung & Training')}
+    ${tile('#wuensche', I.wish, 'Wunschliste', 'Was der Stall braucht')}
+    ${tile('#hof', I.hof, 'Hof', isAdmin() ? 'Miete, Futter, Mist, To-dos' : 'Miete, Futter & Mist')}
+    ${isAdmin() ? tile('#team', I.team, 'Team', 'Konten verwalten') : ''}
+    ${tile('#profil', I.me, 'Mein Profil', 'Push, Kalender, Passwort')}</div>`;
+};
+
+/* ---------- Kalender ---------- */
+let calMonth = null, calSel = null;
+ROUTES.kalender = async () => {
+  head('Kalender', 'Termine, Dienste, Abwesenheiten');
+  if (!calMonth) calMonth = today().slice(0, 7) + '-01';
+  const first = calMonth, last = addDays(iso(new Date(parse(first).getFullYear(), parse(first).getMonth() + 1, 1)), -1);
+  const [events, abs, duties, tasks, parts] = await Promise.all([
+    run(sb.from('events').select('*').gte('starts_at', parse(addDays(first, -1)).toISOString()).lte('starts_at', parse(addDays(last, 1)).toISOString()).order('starts_at')),
+    run(sb.from('absences').select('*').lte('start_date', last).gte('end_date', first)),
+    run(sb.from('duty_assignments').select('*').gte('date', first).lte('date', last)),
+    run(sb.from('tasks').select('*, task_assignees(user_id)').eq('status', 'offen').gte('due_date', first).lte('due_date', last)),
+    run(sb.from('event_participants').select('*')),
+  ]);
+  const byDay = {};
+  const pCount = (id) => { const n = parts.filter((p) => p.event_id === id).length; return n ? ` · ${n} dabei` : ''; };
+  const put = (d, it) => { if (d >= first && d <= last) (byDay[d] ??= []).push(it); };
+  events.forEach((e) => put(dayOfTs(e.starts_at), { k: 'event', sort: e.all_day ? '00' : fmtTime(e.starts_at), html: `<b>${esc(e.title)}</b>${e.horse_id ? ` <span class="tag">${esc(horse(e.horse_id)?.name || '')}</span>` : ''}<div class="small muted">${e.all_day ? 'ganztägig' : fmtTime(e.starts_at) + ' Uhr'}${e.location ? ' · ' + esc(e.location) : ''}${pCount(e.id)}</div>`, id: e.id }));
+  duties.forEach((d) => { const s = S.slots.find((x) => x.id === d.slot_id); put(d.date, { k: 'duty', sort: String(s?.start_time || '').slice(0, 5), html: `<b>${esc(s?.label || 'Dienst')}</b>: ${esc(pname(d.user_id))}` }); });
+  abs.forEach((a) => { for (let d = a.start_date < first ? first : a.start_date; d <= a.end_date && d <= last; d = addDays(d, 1)) put(d, { k: 'absence', sort: '01', html: `${esc(pname(a.user_id))} nicht im Stall${a.note ? ` <span class="small muted">· ${esc(a.note)}</span>` : ''}`, id: a.id, own: a.user_id === me.id }); });
+  tasks.forEach((t) => put(t.due_date, { k: 'task', sort: '02', html: `Aufgabe: ${esc(t.title)}` }));
+  const fm = parse(first);
+  const lead = (fm.getDay() + 6) % 7;
+  const cells = [];
+  for (let i = -lead; i < 42 - lead; i++) { const d = addDays(first, i); if (i >= 0 && d > last && cells.length % 7 === 0) break; cells.push(d); }
+  const days = Object.keys(byDay).sort();
+  view.innerHTML = `<div class="card" style="margin-top:14px">
+    <div class="row spread"><button class="btn ghost sm" id="cPrev" aria-label="Voriger Monat">‹</button><h3>${MON[fm.getMonth()]} ${fm.getFullYear()}</h3><button class="btn ghost sm" id="cNext" aria-label="Nächster Monat">›</button></div>
+    <div class="month" style="margin-top:8px">${WDS.slice(1).map((w) => `<div class="h">${w}</div>`).join('')}${cells.map((d) => `<button class="${d.slice(0, 7) !== first.slice(0, 7) ? 'other' : ''} ${d === today() ? 'today' : ''}" data-day="${d}">${parse(d).getDate()}<span class="ds">${(byDay[d] || []).slice(0, 3).map((x) => `<i class="${x.k[0]}"></i>`).join('')}</span></button>`).join('')}</div></div>
+  <div class="row"><button class="btn grow" id="cEv">Termin eintragen</button><button class="btn light grow" id="cAb">Ich bin weg</button></div>
+  <div class="card agenda" style="margin-top:12px">${days.map((d) => `<div class="day ${d === today() ? 'today' : ''}" id="d-${d}"><b>${fmtDay(d, 1)}</b>${byDay[d].sort((a, b) => a.sort.localeCompare(b.sort)).map((it) => `<div class="item" ${it.k === 'event' ? `data-ev="${it.id}"` : it.k === 'absence' && (it.own || isAdmin()) ? `data-ab="${it.id}"` : ''}><span class="bar ${it.k}"></span><div class="grow">${it.html}</div></div>`).join('')}</div>`).join('') || '<p class="empty">In diesem Monat ist nichts eingetragen.</p>'}</div>
+  <p class="hint">Tipp: Unter <a href="#profil">Mein Profil</a> kannst du den Stallkalender in deinem Handy-Kalender abonnieren.</p>`;
+  $('#cPrev').onclick = () => { calMonth = iso(new Date(fm.getFullYear(), fm.getMonth() - 1, 1)); rerender(); };
+  $('#cNext').onclick = () => { calMonth = iso(new Date(fm.getFullYear(), fm.getMonth() + 1, 1)); rerender(); };
+  $$('[data-day]').forEach((b) => (b.onclick = () => { const el = $('#d-' + b.dataset.day); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); else eventForm(null, b.dataset.day); }));
+  $('#cEv').onclick = () => eventForm();
+  $('#cAb').onclick = absenceForm;
+  $$('[data-ev]').forEach((b) => (b.onclick = () => eventDetail(events.find((e) => e.id === b.dataset.ev))));
+  $$('[data-ab]').forEach((b) => (b.onclick = () => confirmSheet('Diese Abwesenheit löschen?', 'Löschen', async () => { await run(sb.from('absences').delete().eq('id', b.dataset.ab)); rerender(); })));
+  if (calSel) { $('#d-' + calSel)?.scrollIntoView({ block: 'center' }); calSel = null; }
+};
+const ETYPES = { hufschmied: 'Hufschmied', tierarzt: 'Tierarzt', stall: 'Stall', training: 'Training / Unterricht', sonstiges: 'Sonstiges' };
+function eventForm(e, day) {
+  const editing = !!e;
+  const canEdit = !e || isAdmin() || e.created_by === me.id;
+  const d0 = e ? dayOfTs(e.starts_at) : day || today();
+  const t0 = e && !e.all_day ? fmtTime(e.starts_at) : '10:00';
+  sheet(editing ? (canEdit ? 'Termin bearbeiten' : e.title) : 'Neuer Termin', canEdit ? `<form id="ef">
+    <div class="field"><label for="ety">Art</label><select id="ety" name="type">${Object.entries(ETYPES).map(([k, v]) => `<option value="${k}" ${e?.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <div class="field"><label for="eti">Titel</label><input id="eti" name="title" required value="${esc(e?.title || '')}" placeholder="z. B. Hufschmied kommt"></div>
+    <div class="grid2"><div class="field"><label for="eda">Datum</label><input id="eda" type="date" name="date" required value="${d0}"></div>
+    <div class="field"><label for="eti2">Uhrzeit</label><input id="eti2" type="time" name="time" value="${t0}"></div></div>
+    <label class="check"><input type="checkbox" name="all_day" ${e?.all_day ? 'checked' : ''}> ganztägig</label>
+    <div class="field"><label for="eho">Pferd</label><select id="eho" name="horse_id">${horseOptions(e?.horse_id, 'alle / keins')}</select></div>
+    <div class="field"><label for="elo">Ort</label><input id="elo" name="location" value="${esc(e?.location || '')}"></div>
+    <div class="field"><label for="eno">Notiz</label><textarea id="eno" name="notes">${esc(e?.notes || '')}</textarea></div>
+    <button class="btn block big">${editing ? 'Speichern' : 'Eintragen'}</button>
+    ${!editing ? '<p class="hint">Alle bekommen eine Push-Nachricht und am Vortag um 18 Uhr eine Erinnerung.</p>' : '<br><button type="button" class="btn ghost block" id="edel" style="margin-top:8px">Termin löschen</button>'}</form>`
+    : `<p>${esc(ETYPES[e.type])} · ${fmtDay(d0, 1)}${e.all_day ? '' : ', ' + t0 + ' Uhr'}</p>${e.location ? `<p>${esc(e.location)}</p>` : ''}${e.notes ? `<p>${esc(e.notes)}</p>` : ''}<p class="small muted">Eingetragen von ${esc(pname(e.created_by))}</p>`, (r, close) => {
+    const f0 = $('#ef', r);
+    if (!f0) return;
+    f0.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const f = formData(ev.target);
+      const allDay = !!f.all_day;
+      const start = allDay ? new Date(f.date + 'T12:00:00') : new Date(`${f.date}T${f.time || '10:00'}:00`);
+      const row = { type: f.type, title: f.title.trim(), starts_at: start.toISOString(), ends_at: allDay ? null : new Date(start.getTime() + 36e5).toISOString(), all_day: allDay, horse_id: f.horse_id || null, location: f.location.trim() || null, notes: f.notes.trim() || null };
+      if (editing) await run(sb.from('events').update(row).eq('id', e.id)); else await run(sb.from('events').insert(row));
+      close(); calMonth = f.date.slice(0, 7) + '-01'; calSel = f.date; toast(editing ? 'Gespeichert.' : 'Eingetragen. Alle wissen Bescheid.');
+      if (current === 'kalender') rerender(); else location.hash = '#kalender';
+    };
+    $('#edel', r)?.addEventListener('click', () => { close(); confirmSheet(`„${e.title}“ löschen?`, 'Löschen', async () => { await run(sb.from('events').delete().eq('id', e.id)); rerender(); }); });
+  });
+}
+async function eventDetail(e) {
+  const parts = await run(sb.from('event_participants').select('*').eq('event_id', e.id).order('created_at'));
+  const canEdit = isAdmin() || e.created_by === me.id;
+  const d0 = dayOfTs(e.starts_at);
+  const myHorses = S.horses.filter((h) => h.owner_id === me.id);
+  const withHorse = ['hufschmied', 'tierarzt', 'training'].includes(e.type);
+  sheet(e.title, `<p style="margin-top:0"><span class="tag">${esc(ETYPES[e.type])}</span> ${fmtDay(d0, 1)}${e.all_day ? '' : ', ' + fmtTime(e.starts_at) + ' Uhr'}${e.horse_id ? ' · ' + esc(horse(e.horse_id)?.name || '') : ''}</p>
+    ${e.location ? `<p>${esc(e.location)}</p>` : ''}${e.notes ? `<p>${esc(e.notes)}</p>` : ''}
+    <h3 style="font-size:17px;margin:16px 0 6px">Dabei (${parts.length})</h3>
+    <div class="list">${parts.map((p) => `<div class="row">${avatar(p.user_id, 1)}<span class="grow">${esc(pname(p.user_id))}${p.horse_id ? ` mit <b>${esc(horse(p.horse_id)?.name || '')}</b>` : ''}${p.note ? ` <span class="small muted">· ${esc(p.note)}</span>` : ''}</span>${p.user_id === me.id || isAdmin() ? `<button class="btn ghost sm" data-out="${p.id}">Austragen</button>` : ''}</div>`).join('') || '<p class="empty">Noch niemand eingetragen.</p>'}</div>
+    <form id="jf" class="card soft" style="margin-top:12px">
+      ${withHorse || myHorses.length ? `<div class="field"><label for="jh">Mit Pferd</label><select id="jh" name="horse_id">${horseOptions(withHorse ? myHorses[0]?.id : '', 'ohne Pferd')}</select></div>` : ''}
+      <div class="field"><label for="jn">Notiz (optional)</label><input id="jn" name="note" placeholder="${e.type === 'hufschmied' ? 'z. B. nur vorne, Eisen ab' : 'z. B. komme etwas später'}"></div>
+      <button class="btn block">Ich bin dabei</button></form>
+    <p class="small muted">Eingetragen von ${esc(pname(e.created_by))}</p>
+    ${canEdit ? '<button class="btn ghost block" id="eEdit">Termin bearbeiten</button>' : ''}`, (r, close) => {
+    $('#jf', r).onsubmit = async (ev) => {
+      ev.preventDefault();
+      const f = formData(ev.target);
+      const { error } = await sb.from('event_participants').insert({ event_id: e.id, horse_id: f.horse_id || null, note: f.note?.trim() || null });
+      if (error) return toast(/duplicate|unique/i.test(error.message) ? 'Du bist schon eingetragen.' : error.message, true);
+      close(); toast('Eingetragen.'); eventDetail(e); if (current === 'kalender') rerender();
+    };
+    $$('[data-out]', r).forEach((b) => (b.onclick = async () => { await run(sb.from('event_participants').delete().eq('id', b.dataset.out)); close(); eventDetail(e); if (current === 'kalender') rerender(); }));
+    $('#eEdit', r)?.addEventListener('click', () => { close(); eventForm(e); });
+  });
+}
+function absenceForm() {
+  sheet('Ich bin nicht im Stall', `<form id="af"><div class="grid2"><div class="field"><label for="as">Von</label><input id="as" type="date" name="start_date" required value="${today()}"></div>
+    <div class="field"><label for="ae">Bis</label><input id="ae" type="date" name="end_date" required value="${today()}"></div></div>
+    <div class="field"><label for="an">Notiz (optional)</label><input id="an" name="note" placeholder="z. B. Urlaub, Vinci wird von Jessi versorgt"></div>
+    <button class="btn block big">Eintragen</button><p class="hint">Die anderen sehen das im Kalender und bei der Dienstabstimmung.</p></form>`, (r, close) => {
+    $('#af', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      if (f.end_date < f.start_date) return toast('„Bis“ liegt vor „Von“.', true);
+      await run(sb.from('absences').insert({ start_date: f.start_date, end_date: f.end_date, note: f.note.trim() || null }));
+      close(); toast('Eingetragen.'); rerender();
+    };
+  });
+}
+
+/* ---------- Pferde ---------- */
+ROUTES.pferde = async () => {
+  head('Pferde', `${S.horses.length} im Stall`);
+  view.innerHTML = `<div class="horses" style="margin-top:14px">${S.horses.map(horseTile).join('')}</div>${isAdmin() ? '<button class="btn ghost block" id="hAdd" style="margin-top:14px">Pferd hinzufügen</button>' : ''}`;
+  $('#hAdd')?.addEventListener('click', () => horseForm());
+};
+const ACTIVITIES = ['Dressur', 'Springen', 'Longieren', 'Gelände / Ausritt', 'Bodenarbeit', 'Doppellonge', 'Freilauf', 'Spazieren', 'Unterricht', 'Pause'];
+ROUTES.pferd = async (id) => {
+  const h = horse(id);
+  if (!h) { location.hash = '#pferde'; return; }
+  const canEdit = isAdmin() || h.owner_id === me.id;
+  head(h.name, [h.kind, h.breed].filter(Boolean).join(' · '));
+  const [plan, log] = await Promise.all([
+    run(sb.from('training_plan').select('*').eq('horse_id', id).order('weekday').order('created_at')),
+    run(sb.from('training_log').select('*').eq('horse_id', id).order('date', { ascending: false }).order('created_at', { ascending: false }).limit(15)),
+  ]);
+  const total = ['hay_morning', 'hay_noon', 'hay_evening'].reduce((s, k) => s + (+h[k] || 0), 0);
+  const weekCount = log.filter((l) => l.date >= addDays(today(), -6) && l.activity !== 'Pause').length;
+  view.innerHTML = `<a href="#pferde" class="small" style="margin:12px 0 8px;display:inline-block">‹ Alle Pferde</a>
+  <div class="hero">${horsePic(h)}</div>
+  ${canEdit ? `<label class="btn ghost block" style="margin-top:10px" for="photo">Foto ${h.photo_path ? 'ändern' : 'hochladen'}</label><input type="file" id="photo" accept="image/*" hidden>` : ''}
+  <div class="card" style="margin-top:12px"><dl class="kv">
+    <dt>Besitzer</dt><dd>${esc(h.owner_id ? pname(h.owner_id) : '–')}</dd>
+    ${h.breed ? `<dt>Rasse</dt><dd>${esc(h.breed)}</dd>` : ''}${h.birth_year ? `<dt>Jahrgang</dt><dd>${h.birth_year} (${new Date().getFullYear() - h.birth_year} Jahre)</dd>` : ''}
+    ${h.description ? `<dt>Aussehen</dt><dd>${esc(h.description)}</dd>` : ''}</dl>
+    ${h.notes ? `<div class="card soft" style="margin:12px 0 0"><b class="small">Wichtig</b><div>${esc(h.notes)}</div></div>` : ''}
+    ${canEdit ? '<button class="btn ghost sm" id="hEdit" style="margin-top:12px">Steckbrief bearbeiten</button>' : ''}</div>
+
+  <h2>Fütterung</h2>
+  <div class="card"><div class="hay">
+    <div><b>${fmtNum(h.hay_morning)}</b><span>Heu morgens</span></div><div><b>${fmtNum(h.hay_noon)}</b><span>mittags</span></div><div><b>${fmtNum(h.hay_evening)}</b><span>abends</span></div><div style="background:var(--green);color:#fff"><b>${total ? fmtNum(total) : '–'}</b><span style="color:#dfe6da">kg / Tag</span></div></div>
+    <p style="margin:12px 0 0"><b class="small">Kraftfutter & Zusätze</b><br>${h.feed ? esc(h.feed).replace(/\n/g, '<br>') : '<span class="muted">nichts eingetragen</span>'}</p>
+    ${canEdit ? '<button class="btn ghost sm" id="fEdit" style="margin-top:12px">Fütterung bearbeiten</button>' : ''}</div>
+
+  <div class="sectionhead"><h2>Trainingsplan</h2>${canEdit ? '<a href="#" id="pAdd">Eintrag hinzufügen</a>' : ''}</div>
+  <div class="card week">${[1, 2, 3, 4, 5, 6, 7].map((d) => { const es = plan.filter((p) => p.weekday === d); return `<div class="d"><b>${WDS[d]}</b><div>${es.map((p) => `<div class="row spread"><span>${esc(p.activity)}${p.duration_min ? ` <span class="muted small">${p.duration_min} Min.</span>` : ''}${p.notes ? `<br><span class="small muted">${esc(p.notes)}</span>` : ''}</span>${canEdit ? `<button class="btn ghost sm" data-pdel="${p.id}" aria-label="Entfernen">×</button>` : ''}</div>`).join('') || '<span class="muted small">–</span>'}</div></div>`; }).join('')}</div>
+
+  <div class="sectionhead"><h2>Trainingstagebuch</h2>${canEdit ? '<a href="#" id="lAdd">Heute trainiert</a>' : ''}</div>
+  <div class="card"><p class="small muted" style="margin-top:0">${weekCount} Einheiten in den letzten 7 Tagen</p><div class="list">${log.map((l) => `<div class="row top"><div class="grow"><b>${esc(l.activity)}</b>${l.duration_min ? ` <span class="small muted">${l.duration_min} Min.</span>` : ''}<div class="small muted">${fmtDay(l.date)} · ${esc(pname(l.author_id))}</div>${l.notes ? `<div class="small">${esc(l.notes)}</div>` : ''}</div>${canEdit ? `<button class="btn ghost sm" data-ldel="${l.id}" aria-label="Löschen">×</button>` : ''}</div>`).join('') || '<p class="empty">Noch keine Einträge.</p>'}</div></div>
+  <button class="btn light block" id="hTask">Aufgabe für ${esc(h.name)} anlegen</button>`;
+
+  $('#hTask').onclick = () => taskForm(null, { category: 'pferd' });
+  if (!canEdit) return;
+  $('#photo').onchange = (e) => uploadPhoto(h, e.target.files[0]);
+  $('#hEdit').onclick = () => horseForm(h);
+  $('#fEdit').onclick = () => feedForm(h);
+  $('#pAdd').onclick = (e) => { e.preventDefault(); trainingForm(h, 'plan'); };
+  $('#lAdd').onclick = (e) => { e.preventDefault(); trainingForm(h, 'log'); };
+  $$('[data-pdel]').forEach((b) => (b.onclick = async () => { await run(sb.from('training_plan').delete().eq('id', b.dataset.pdel)); rerender(); }));
+  $$('[data-ldel]').forEach((b) => (b.onclick = () => confirmSheet('Eintrag löschen?', 'Löschen', async () => { await run(sb.from('training_log').delete().eq('id', b.dataset.ldel)); rerender(); })));
+};
+async function uploadPhoto(h, file) {
+  if (!file) return;
+  toast('Foto wird hochgeladen …');
+  const img = await createImageBitmap(file).catch(() => null);
+  if (!img) return toast('Das Bild konnte nicht gelesen werden.', true);
+  const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+  const path = `${h.id}/foto-${Date.now()}.jpg`;
+  await run(sb.storage.from('pferde').upload(path, blob, { contentType: 'image/jpeg' }));
+  const old = h.photo_path;
+  await run(sb.from('horses').update({ photo_path: path }).eq('id', h.id));
+  if (old) sb.storage.from('pferde').remove([old]);
+  await loadBase(); toast('Foto gespeichert.'); rerender();
+}
+function horseForm(h) {
+  const editing = !!h;
+  h = h || { name: '', kind: 'Pferd' };
+  sheet(editing ? 'Steckbrief' : 'Neues Pferd', `<form id="hf2">
+    <div class="field"><label for="hn">Name</label><input id="hn" name="name" required value="${esc(h.name)}"></div>
+    <div class="grid2"><div class="field"><label for="hk">Art</label><select id="hk" name="kind">${['Pferd', 'Pony', 'Kleinpferd', 'Esel'].map((k) => `<option ${h.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+    <div class="field"><label for="hy">Jahrgang</label><input id="hy" name="birth_year" inputmode="numeric" value="${h.birth_year || ''}"></div></div>
+    <div class="field"><label for="hb">Rasse</label><input id="hb" name="breed" value="${esc(h.breed || '')}"></div>
+    <div class="field"><label for="hd">Aussehen</label><input id="hd" name="description" value="${esc(h.description || '')}" placeholder="z. B. Dunkelbraun, Stern"></div>
+    ${isAdmin() ? `<div class="field"><label for="ho">Besitzer</label><select id="ho" name="owner_id">${peopleOptions(h.owner_id, 'niemand')}</select></div>` : ''}
+    <div class="field"><label for="hno">Wichtig für alle</label><textarea id="hno" name="notes" placeholder="Allergien, Medikamente, Decke, Eigenheiten …">${esc(h.notes || '')}</textarea></div>
+    <button class="btn block big">Speichern</button>${editing && isAdmin() ? '<br><button type="button" class="btn ghost block" id="hdel" style="margin-top:8px">Pferd entfernen</button>' : ''}</form>`, (r, close) => {
+    $('#hf2', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      const row = { name: f.name.trim(), kind: f.kind, birth_year: parseInt(f.birth_year) || null, breed: f.breed.trim() || null, description: f.description.trim() || null, notes: f.notes.trim() || null };
+      if (isAdmin()) row.owner_id = f.owner_id || null;
+      if (editing) await run(sb.from('horses').update(row).eq('id', h.id)); else await run(sb.from('horses').insert(row));
+      await loadBase(); close(); toast('Gespeichert.'); rerender();
+    };
+    $('#hdel', r)?.addEventListener('click', () => { close(); confirmSheet(`${h.name} mit Trainingsplan und Tagebuch entfernen?`, 'Entfernen', async () => { await run(sb.from('horses').delete().eq('id', h.id)); await loadBase(); location.hash = '#pferde'; }); });
+  });
+}
+function feedForm(h) {
+  sheet(`Fütterung ${h.name}`, `<form id="ff"><label>Heu in kg</label><div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+    ${[['hay_morning', 'morgens'], ['hay_noon', 'mittags'], ['hay_evening', 'abends']].map(([k, l]) => `<div class="field"><input name="${k}" inputmode="decimal" value="${h[k] == null ? '' : fmtNum(h[k])}" aria-label="Heu ${l}"><span class="tiny muted">${l}</span></div>`).join('')}</div>
+    <div class="field"><label for="ffe">Kraftfutter & Zusätze</label><textarea id="ffe" name="feed" placeholder="z. B. morgens 1 Becher Müsli, abends Mineralfutter">${esc(h.feed || '')}</textarea></div>
+    <button class="btn block big">Speichern</button></form>`, (r, close) => {
+    $('#ff', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      await run(sb.from('horses').update({ hay_morning: num(f.hay_morning), hay_noon: num(f.hay_noon), hay_evening: num(f.hay_evening), feed: f.feed.trim() || null }).eq('id', h.id));
+      await loadBase(); close(); toast('Gespeichert.'); rerender();
+    };
+  });
+}
+function trainingForm(h, mode) {
+  const plan = mode === 'plan';
+  sheet(plan ? 'Trainingsplan' : 'Training eintragen', `<form id="trf">
+    ${plan ? `<div class="field"><label for="twd">Wochentag</label><select id="twd" name="weekday">${[1, 2, 3, 4, 5, 6, 7].map((d) => `<option value="${d}" ${d === isoWd(today()) ? 'selected' : ''}>${WD[d]}</option>`).join('')}</select></div>`
+      : `<div class="field"><label for="tda">Datum</label><input id="tda" type="date" name="date" value="${today()}"></div>`}
+    <div class="field"><label>Was?</label><div class="chips" style="flex-wrap:wrap">${ACTIVITIES.map((a, i) => `<label class="chip"><input type="radio" name="activity" value="${esc(a)}" ${i === 0 ? 'checked' : ''} style="width:16px;height:16px"> ${esc(a)}</label>`).join('')}</div></div>
+    <div class="field"><label for="tmi">Dauer in Minuten</label><input id="tmi" name="duration_min" inputmode="numeric" placeholder="z. B. 45"></div>
+    <div class="field"><label for="tno">Notiz</label><input id="tno" name="notes" placeholder="${plan ? 'z. B. mit Stangen' : 'z. B. lief gut, links noch steif'}"></div>
+    <button class="btn block big">Speichern</button></form>`, (r, close) => {
+    $('#trf', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      const row = { horse_id: h.id, activity: f.activity, duration_min: parseInt(f.duration_min) || null, notes: f.notes.trim() || null };
+      if (plan) row.weekday = +f.weekday; else row.date = f.date || today();
+      await run(sb.from(plan ? 'training_plan' : 'training_log').insert(row));
+      close(); toast('Gespeichert.'); rerender();
+    };
+  });
+}
+
+/* ---------- Wunschliste ---------- */
+ROUTES.wuensche = async () => {
+  head('Wunschliste', 'Was der Stall braucht');
+  const ws = await run(sb.from('wishes').select('*').order('status').order('created_at', { ascending: false }));
+  const prio = { dringend: 0, normal: 1, irgendwann: 2 };
+  const open = ws.filter((w) => w.status === 'offen').sort((a, b) => prio[a.priority] - prio[b.priority]);
+  const done = ws.filter((w) => w.status === 'erledigt').slice(0, 15);
+  const row = (w) => `<div class="row top"><div class="grow"><b ${w.status === 'erledigt' ? 'style="text-decoration:line-through;color:var(--muted)"' : ''}>${esc(w.title)}</b> ${w.priority !== 'normal' && w.status === 'offen' ? `<span class="tag ${w.priority === 'dringend' ? 'warn' : ''}">${w.priority}</span>` : ''}
+    ${w.notes ? `<div class="small">${esc(w.notes)}</div>` : ''}<div class="tiny muted">${esc(pname(w.created_by))} · ${fmtDay(dayOfTs(w.created_at))}</div></div>
+    ${isAdmin() || w.created_by === me.id ? `<button class="btn ${w.status === 'offen' ? 'light' : 'ghost'} sm" data-wdone="${w.id}" data-s="${w.status}">${w.status === 'offen' ? 'Erledigt' : 'Wieder offen'}</button><button class="btn ghost sm" data-wdel="${w.id}" aria-label="Löschen">×</button>` : ''}</div>`;
+  view.innerHTML = `<form id="wf" class="card" style="margin-top:14px"><div class="field"><label for="wt">Was fehlt oder wäre schön?</label><input id="wt" name="title" required placeholder="z. B. neue Heunetze, Licht in der Sattelkammer"></div>
+    <div class="grid2"><select name="priority" aria-label="Wie wichtig"><option value="normal">normal</option><option value="dringend">dringend</option><option value="irgendwann">irgendwann</option></select><button class="btn">Hinzufügen</button></div>
+    <input name="notes" placeholder="Notiz, Link oder Preis (optional)" style="margin-top:10px" aria-label="Notiz"></form>
+    <div class="card"><div class="list">${open.map(row).join('') || '<p class="empty">Keine offenen Wünsche.</p>'}</div></div>
+    ${done.length ? `<h2>Erledigt</h2><div class="card"><div class="list">${done.map(row).join('')}</div></div>` : ''}`;
+  $('#wf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); await run(sb.from('wishes').insert({ title: f.title.trim(), priority: f.priority, notes: f.notes.trim() || null })); rerender(); };
+  $$('[data-wdone]').forEach((b) => (b.onclick = async () => { await run(sb.from('wishes').update({ status: b.dataset.s === 'offen' ? 'erledigt' : 'offen' }).eq('id', b.dataset.wdone)); rerender(); }));
+  $$('[data-wdel]').forEach((b) => (b.onclick = () => confirmSheet('Wunsch löschen?', 'Löschen', async () => { await run(sb.from('wishes').delete().eq('id', b.dataset.wdel)); rerender(); })));
+};
+
+/* ---------- Hof ---------- */
+let rentMonth = null;
+ROUTES.hof = async () => {
+  head('Hof', 'Miete, Futter, Mist und To-dos');
+  if (!rentMonth) rentMonth = today().slice(0, 7);
+  const [log, tasks, rent] = await Promise.all([
+    run(sb.from('hof_log').select('*').order('date', { ascending: false }).order('created_at', { ascending: false }).limit(100)),
+    run(sb.from('tasks').select('*, task_assignees(user_id)').eq('category', 'hof').eq('status', 'offen').order('due_date', { nullsFirst: false })),
+    run(sb.from('rent_payments').select('*').eq('month', rentMonth)),
+  ]);
+  taskCache = tasks;
+  const rm = parse(rentMonth + '-01');
+  const rentBox = isAdmin() ? `<div class="card"><div class="row spread"><button class="btn ghost sm" id="rPrev" aria-label="Voriger Monat">‹</button><h3>Stallmiete ${MON[rm.getMonth()]}</h3><button class="btn ghost sm" id="rNext" aria-label="Nächster Monat">›</button></div>
+    <p class="small muted">${rent.length} von ${active().length} bezahlt. Wer abgehakt ist, bekommt keine Erinnerung. Die kommt 2 Tage vor Monatsende um 18 Uhr.</p>
+    ${active().map((p) => { const r = rent.find((x) => x.user_id === p.id); return `<label class="check"><input type="checkbox" data-rent="${p.id}" ${r ? 'checked' : ''}> <span class="grow">${esc(p.display_name)}</span>${r ? `<span class="tiny muted">${fmtDay(dayOfTs(r.paid_at))}</span>` : ''}</label>`; }).join('')}</div>`
+    : `<div class="card"><h3>Stallmiete ${MON[rm.getMonth()]}</h3><p class="small" style="margin:6px 0 0">${rent.some((x) => x.user_id === me.id) ? 'Bei dir als bezahlt eingetragen. Danke!' : 'Noch nicht als bezahlt eingetragen.'}</p></div>`;
+  const stat = (kind) => {
+    const xs = log.filter((x) => x.kind === kind);
+    if (!xs.length) return { last: null };
+    const gaps = xs.slice(0, 6).map((x, i, a) => (i ? daysBetween(x.date, a[i - 1].date) : null)).filter((g) => g > 0);
+    const avg = gaps.length ? Math.round(gaps.reduce((s, g) => s + g, 0) / gaps.length) : null;
+    return { last: xs[0], avg, next: avg ? addDays(xs[0].date, avg) : null };
+  };
+  const F = stat('futter'), M = stat('mist');
+  const box = (title, s, kind) => `<div class="card"><div class="row spread"><h3>${title}</h3>${isAdmin() ? `<button class="btn sm" data-add="${kind}">Eintragen</button>` : ''}</div>
+    ${s.last ? `<p style="margin:8px 0 0"><b>${ago(s.last.date)}</b> <span class="muted">(${fmtDay(s.last.date)})</span><br><span class="small">${esc([s.last.title, s.last.amount, s.last.supplier].filter(Boolean).join(' · '))}${s.last.cost ? ` · ${(+s.last.cost).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' })}` : ''}</span></p>
+    ${s.avg ? `<p class="small muted" style="margin:6px 0 0">Im Schnitt alle ${s.avg} Tage. Nächstes Mal etwa ${fmtDay(s.next, 1)}${s.next < today() ? ' <b style="color:var(--warn)">(überfällig)</b>' : ''}.</p>` : ''}` : '<p class="empty">Noch nichts eingetragen.</p>'}</div>`;
+  view.innerHTML = `<div style="margin-top:14px">${rentBox}${box('Futterbestellung', F, 'futter')}${box('Mistabholung', M, 'mist')}</div>
+    <div class="sectionhead"><h2>Hof-To-dos</h2>${isAdmin() ? '<a href="#" id="hofTask">Neu</a>' : ''}</div>
+    <div class="card"><div class="list">${tasks.map(taskRow).join('') || '<p class="empty">Keine offenen Hof-Aufgaben.</p>'}</div></div>
+    <h2>Verlauf</h2><div class="card"><div class="list">${log.slice(0, 30).map((x) => `<div class="row top"><span class="tag">${{ futter: 'Futter', mist: 'Mist', sonstiges: 'Sonstiges' }[x.kind]}</span><div class="grow"><b>${esc(x.title)}</b>${x.amount ? ` · ${esc(x.amount)}` : ''}<div class="small muted">${fmtDay(x.date)}${x.supplier ? ' · ' + esc(x.supplier) : ''}${x.cost ? ' · ' + (+x.cost).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' }) : ''}</div>${x.notes ? `<div class="small">${esc(x.notes)}</div>` : ''}</div>${isAdmin() ? `<button class="btn ghost sm" data-hdel="${x.id}" aria-label="Löschen">×</button>` : ''}</div>`).join('') || '<p class="empty">Noch leer.</p>'}</div></div>
+    ${isAdmin() ? '<button class="btn ghost block" data-add="sonstiges">Sonstiges eintragen (z. B. Reparatur)</button>' : ''}`;
+  bindTasks(view);
+  $('#rPrev')?.addEventListener('click', () => { rentMonth = iso(new Date(rm.getFullYear(), rm.getMonth() - 1, 1)).slice(0, 7); rerender(); });
+  $('#rNext')?.addEventListener('click', () => { rentMonth = iso(new Date(rm.getFullYear(), rm.getMonth() + 1, 1)).slice(0, 7); rerender(); });
+  $$('[data-rent]').forEach((c) => (c.onchange = async () => {
+    if (c.checked) await run(sb.from('rent_payments').insert({ month: rentMonth, user_id: c.dataset.rent }));
+    else await run(sb.from('rent_payments').delete().eq('month', rentMonth).eq('user_id', c.dataset.rent));
+    rerender();
+  }));
+  $('#hofTask')?.addEventListener('click', (e) => { e.preventDefault(); taskForm(null, { category: 'hof' }); });
+  $$('[data-add]').forEach((b) => (b.onclick = () => hofForm(b.dataset.add)));
+  $$('[data-hdel]').forEach((b) => (b.onclick = () => confirmSheet('Eintrag löschen?', 'Löschen', async () => { await run(sb.from('hof_log').delete().eq('id', b.dataset.hdel)); rerender(); })));
+};
+function hofForm(kind) {
+  const futter = kind === 'futter', mist = kind === 'mist';
+  sheet(futter ? 'Futter bestellt' : mist ? 'Mist abgeholt' : 'Hof-Eintrag', `<form id="hof">
+    <div class="field"><label for="hda">Datum</label><input id="hda" type="date" name="date" value="${today()}"></div>
+    <div class="field"><label for="hti">${futter ? 'Was?' : 'Titel'}</label>${futter ? `<select id="hti" name="title">${['Heu', 'Stroh', 'Heu und Stroh', 'Kraftfutter', 'Mineralfutter', 'Einstreu', 'Sonstiges'].map((x) => `<option>${x}</option>`).join('')}</select>` : `<input id="hti" name="title" required value="${mist ? 'Mist abgeholt' : ''}">`}</div>
+    ${!mist ? `<div class="grid2"><div class="field"><label for="ham">Menge</label><input id="ham" name="amount" placeholder="${futter ? 'z. B. 20 Rundballen' : ''}"></div><div class="field"><label for="hco">Kosten €</label><input id="hco" name="cost" inputmode="decimal"></div></div>` : ''}
+    <div class="field"><label for="hsu">${futter ? 'Lieferant' : mist ? 'Wer hat abgeholt?' : 'Firma / Person'}</label><input id="hsu" name="supplier"></div>
+    <div class="field"><label for="hno2">Notiz</label><input id="hno2" name="notes"></div>
+    <button class="btn block big">Speichern</button></form>`, (r, close) => {
+    $('#hof', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      await run(sb.from('hof_log').insert({ kind, date: f.date || today(), title: f.title.trim(), amount: f.amount?.trim() || null, cost: num(f.cost), supplier: f.supplier.trim() || null, notes: f.notes.trim() || null }));
+      close(); toast('Gespeichert.'); rerender();
+    };
+  });
+}
+
+/* ---------- Team (Admin) ---------- */
+async function adminCall(body) {
+  const { data: { session } } = await sb.auth.getSession();
+  const res = await fetch(`${CFG.url}/functions/v1/admin-users`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: CFG.anonKey }, body: JSON.stringify(body) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) { toast(j.error || 'Das hat nicht geklappt.', true); throw new Error(j.error); }
+  return j;
+}
+const genPw = () => { const w = ['Heu', 'Hafer', 'Stroh', 'Huf', 'Zaum', 'Sattel', 'Wiese', 'Stall', 'Mähne', 'Fohlen']; const a = new Uint32Array(3); crypto.getRandomValues(a); return `${w[a[0] % 10]}${w[a[1] % 10]}${1000 + (a[2] % 9000)}`; };
+ROUTES.team = async () => {
+  if (!isAdmin()) { location.hash = '#mehr'; return; }
+  head('Team', `${active().length} aktive Mitglieder`);
+  await loadBase();
+  view.innerHTML = `<button class="btn block big" id="tAdd" style="margin-top:14px">Person hinzufügen</button>
+  <div class="card" style="margin-top:12px"><div class="list">${S.people.map((p) => {
+    const hs = S.horses.filter((h) => h.owner_id === p.id).map((h) => h.name);
+    return `<div class="row top" style="${p.active ? '' : 'opacity:.55'}">${avatar(p.id)}<div class="grow"><b>${esc(p.display_name)}</b> ${p.role === 'admin' ? '<span class="tag">Admin</span>' : ''} ${p.active ? '' : '<span class="tag warn">gesperrt</span>'} ${p.must_change_password && p.active ? '<span class="tag">noch nicht angemeldet</span>' : ''}
+      <div class="small muted" style="overflow-wrap:anywhere">${esc(p.email || '')}${hs.length ? ' · ' + esc(hs.join(', ')) : ''}</div></div>${p.id !== me.id ? `<button class="btn ghost sm" data-p="${p.id}">…</button>` : ''}</div>`;
+  }).join('')}</div></div>
+  <p class="hint">Neue Personen bekommen ein Startpasswort von dir, z. B. per WhatsApp. Beim ersten Anmelden legen sie ein eigenes Passwort fest. Die App-Adresse zum Teilen: <b style="overflow-wrap:anywhere">${esc(location.origin + location.pathname)}</b></p>`;
+  $('#tAdd').onclick = () => {
+    const pw = genPw();
+    sheet('Person hinzufügen', `<form id="pa"><div class="field"><label for="pn">Name</label><input id="pn" name="display_name" required placeholder="z. B. Jessi"></div>
+      <div class="field"><label for="pe">E-Mail-Adresse</label><input id="pe" name="email" type="email" required autocomplete="off"></div>
+      <div class="field"><label for="pp">Startpasswort</label><input id="pp" name="password" value="${pw}" minlength="8" required></div>
+      <div class="field"><label for="ph">Pferd</label><select id="ph" name="horse_id">${horseOptions(null, 'keins / später')}</select></div>
+      <label class="check"><input type="checkbox" name="admin"> Darf auch verwalten (Admin)</label>
+      <button class="btn block big" style="margin-top:10px">Konto anlegen</button></form>`, (r, close) => {
+      $('#pa', r).onsubmit = async (e) => {
+        e.preventDefault();
+        const f = formData(e.target);
+        await adminCall({ action: 'create', display_name: f.display_name, email: f.email, password: f.password, horse_id: f.horse_id || null, role: f.admin ? 'admin' : 'member' });
+        close();
+        const msg = `Hallo ${f.display_name}! Du hast jetzt Zugang zu unserer Stall-App: ${location.origin + location.pathname}\nE-Mail: ${f.email.trim().toLowerCase()}\nStartpasswort: ${f.password}\nÖffne den Link, füge die App zum Home-Bildschirm hinzu und melde dich an.`;
+        sheet('Konto angelegt', `<p>Schick ${esc(f.display_name)} diese Nachricht:</p><textarea id="msgT" style="min-height:170px">${esc(msg)}</textarea>
+          <div class="row" style="margin-top:10px"><button class="btn grow" id="cp">Kopieren</button><a class="btn light grow" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a></div>`, (r2) => {
+          $('#cp', r2).onclick = async () => { try { await navigator.clipboard.writeText(msg); toast('Kopiert.'); } catch { $('#msgT', r2).select(); } };
+        });
+        rerender();
+      };
+    });
+  };
+  $$('[data-p]').forEach((b) => (b.onclick = () => {
+    const p = person(b.dataset.p);
+    sheet(p.display_name, `<div class="stack">
+      <button class="btn ghost block" id="pr">Passwort zurücksetzen</button>
+      <button class="btn ghost block" id="pro">${p.role === 'admin' ? 'Admin-Rechte entziehen' : 'Zum Admin machen'}</button>
+      <button class="btn ${p.active ? 'warn' : ''} block" id="pa2">${p.active ? 'Konto sperren' : 'Konto entsperren'}</button></div>`, (r, close) => {
+      $('#pr', r).onclick = async () => { const pw = genPw(); await adminCall({ action: 'reset_password', user_id: p.id, password: pw }); close(); sheet('Neues Passwort', `<p>Das neue Startpasswort für ${esc(p.display_name)}:</p><p style="font-size:24px;font-weight:700">${esc(pw)}</p><p class="hint">Beim nächsten Anmelden muss ein eigenes Passwort festgelegt werden.</p>`); rerender(); };
+      $('#pro', r).onclick = async () => { await run(sb.from('profiles').update({ role: p.role === 'admin' ? 'member' : 'admin' }).eq('id', p.id)); close(); rerender(); };
+      $('#pa2', r).onclick = async () => { await adminCall({ action: 'set_active', user_id: p.id, active: !p.active }); close(); toast(p.active ? 'Gesperrt. Die Person kann sich nicht mehr anmelden.' : 'Entsperrt.'); rerender(); };
+    });
+  }));
+};
+
+/* ---------- Profil ---------- */
+ROUTES.profil = async () => {
+  head('Mein Profil', me.email || '');
+  const token = await run(sb.rpc('my_calendar_token'));
+  const https = `${CFG.url}/functions/v1/calendar?token=${token}`;
+  const webcal = https.replace(/^https:/, 'webcal:');
+  view.innerHTML = `${pushState(true)}
+  <h2>Meine Daten</h2><form id="mf" class="card"><div class="field"><label for="mn">Name</label><input id="mn" name="display_name" required value="${esc(me.display_name)}"></div>
+    <div class="field"><label for="mp">Telefon (für Notfälle, sehen alle im Stall)</label><input id="mp" name="phone" type="tel" value="${esc(me.phone || '')}"></div><button class="btn">Speichern</button></form>
+  <h2>Im Handy-Kalender anzeigen</h2><div class="card"><p style="margin-top:0">Termine, deine Dienste, deine Aufgaben und Abwesenheiten erscheinen automatisch in deinem Kalender und bleiben aktuell.</p>
+    <a class="btn block" href="${esc(webcal)}">iPhone: Kalender abonnieren</a>
+    <button class="btn light block" id="calCopy" style="margin-top:8px">Link kopieren (Google / Android)</button>
+    <details style="margin-top:10px"><summary class="small">So geht's bei Android / Google</summary><p class="small">Link kopieren → am Computer <b>calendar.google.com</b> öffnen → links bei „Weitere Kalender“ auf + → „Per URL“ → Link einfügen. Danach erscheint er auf dem Handy in der Google-Kalender-App (ggf. dort unter Einstellungen den Kalender „Ponyhof“ einschalten).</p></details>
+    <p class="hint">Der Link ist persönlich. Wenn du ihn aus Versehen geteilt hast: <a href="#" id="calNew">neuen Link erzeugen</a>.</p></div>
+  <h2>Passwort ändern</h2><form id="pwf" class="card"><div class="field"><label for="np">Neues Passwort</label><input id="np" name="p" type="password" minlength="8" autocomplete="new-password" required></div><button class="btn">Ändern</button></form>
+  <button class="btn ghost block" id="logout" style="margin-top:16px">Abmelden</button>
+  <p class="hint" style="text-align:center">Ponyhof Manager</p>`;
+  bindPushBox(view);
+  $('#mf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); await run(sb.from('profiles').update({ display_name: f.display_name.trim(), phone: f.phone.trim() || null }).eq('id', me.id)); me.display_name = f.display_name.trim(); me.phone = f.phone.trim(); $('#meBtn').textContent = initials(me.display_name); await loadBase(); toast('Gespeichert.'); };
+  $('#calCopy').onclick = async () => { try { await navigator.clipboard.writeText(https); toast('Link kopiert.'); } catch { sheet('Kalender-Link', `<textarea style="min-height:120px">${esc(https)}</textarea>`); } };
+  $('#calNew').onclick = (e) => { e.preventDefault(); confirmSheet('Der alte Link funktioniert danach nicht mehr. Du musst den Kalender neu abonnieren.', 'Neuen Link erzeugen', async () => { await run(sb.rpc('renew_calendar_token')); rerender(); }); };
+  $('#pwf').onsubmit = async (e) => { e.preventDefault(); const { error } = await sb.auth.updateUser({ password: formData(e.target).p }); if (error) return toast(error.message, true); e.target.reset(); toast('Passwort geändert.'); };
+  $('#logout').onclick = async () => { await unsubscribePush(); await sb.auth.signOut(); };
+};
+
+/* ---------- Push ---------- */
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+function pushState(always) {
+  if (isIOS && !standalone()) return `<div class="card soft" style="margin-top:14px"><b>Tipp: App auf den Home-Bildschirm</b><p class="small" style="margin:4px 0 0">Damit du Push-Nachrichten bekommst, tippe in Safari auf Teilen und dann auf „Zum Home-Bildschirm“. Öffne die App danach über das neue Symbol.</p></div>`;
+  if (!pushSupported()) return always ? '<div class="card soft" style="margin-top:14px">Dieses Gerät unterstützt keine Push-Nachrichten.</div>' : '';
+  const p = Notification.permission;
+  if (p === 'granted') return always ? `<div class="card soft" style="margin-top:14px"><div class="row spread"><span><b>Benachrichtigungen sind an</b></span><button class="btn ghost sm" id="pushTest">Test senden</button></div></div>` : '';
+  if (p === 'denied') return always ? '<div class="card alert" style="margin-top:14px">Benachrichtigungen sind blockiert. Erlaube sie in den Einstellungen deines Handys für diese App.</div>' : '';
+  return `<div class="card soft" style="margin-top:14px"><div class="row"><div class="grow"><b>Benachrichtigungen einschalten</b><div class="small muted">für Hilfe-Anfragen, Chat und Dienst-Erinnerungen</div></div><button class="btn sm" id="pushOn">Einschalten</button></div></div>`;
+}
+function bindPushBox(root) {
+  $('#pushOn', root)?.addEventListener('click', async () => {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return toast('Benachrichtigungen wurden nicht erlaubt.', true);
+    await syncPushSubscription(true);
+    toast('Benachrichtigungen sind an.'); rerender();
+  });
+  $('#pushTest', root)?.addEventListener('click', async () => {
+    const reg = await navigator.serviceWorker.ready;
+    reg.showNotification('Ponyhof', { body: 'So sehen Benachrichtigungen aus.', icon: 'icon-192.png', badge: 'icon-192.png' });
+    await syncPushSubscription(true);
+  });
+}
+function b64ToUint8(b) { const p = '='.repeat((4 - (b.length % 4)) % 4); const s = atob((b + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...s].map((c) => c.charCodeAt(0))); }
+async function syncPushSubscription(force) {
+  if (!pushSupported() || Notification.permission !== 'granted') return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToUint8(CFG.vapidPublicKey) });
+    const j = sub.toJSON();
+    await sb.from('push_subscriptions').delete().eq('endpoint', j.endpoint);
+    const { error } = await sb.from('push_subscriptions').insert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth });
+    if (error && force) toast('Push konnte nicht gespeichert werden: ' + error.message, true);
+  } catch (e) { if (force) toast('Push konnte nicht eingeschaltet werden.', true); console.warn(e); }
+}
+async function unsubscribePush() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) { await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe(); }
+  } catch (e) { /* egal */ }
+}
+
+/* ---------- Service Worker & Start ---------- */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.url) location.hash = e.data.url; });
+}
+start();
+}

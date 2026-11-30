@@ -1,338 +1,214 @@
-
 <!DOCTYPE html>
 <html lang="de">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#344b3b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ponyhof">
 <title>Ponyhof Manager</title>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><style>
-:root {
-  --green:#344b3b;
-  --sage:#82947c;
-  --light:#eef0e8;
-  --cream:#faf8f1;
-  --brown:#80634c;
-  --text:#343b32;
-  --muted:#81877d;
-  --white:#fffefa;
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root{
+  --green:#344b3b;--green2:#2a3d30;--sage:#82947c;--light:#eef0e8;--cream:#faf8f1;--card:#fffefa;
+  --brown:#80634c;--text:#2f362d;--muted:#6f766b;--line:#e6e4d9;
+  --ok:#3f7d4e;--maybe:#c08a2b;--no:#a9aca3;--warn:#b5462f;--warnbg:#f8e9e3;--okbg:#e6efe2;
+  --radius:16px;--navh:64px;
+  color-scheme:light;
 }
-* { box-sizing:border-box; }
-body {
-  margin:0;
-  background:var(--cream);
-  color:var(--text);
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-}
-header {
-  background:var(--green);
-  color:white;
-  padding:30px 22px 34px;
-  border-radius:0 0 27px 27px;
-}
-.topline {
-  display:flex;
-  justify-content:space-between;
-  align-items:center;
-  font-size:13px;
-  opacity:.85;
-}
-.logo { font-size:24px; }
-header h1 {
-  font-family:Georgia,serif;
-  font-size:31px;
-  font-weight:normal;
-  margin:25px 0 7px;
-}
-header p { margin:0; color:#e1e7dc; font-size:14px; }
-main { padding:22px 17px 100px; max-width:650px; margin:auto; }
-.section-title {
-  font-family:Georgia,serif;
-  font-size:22px;
-  font-weight:normal;
-  margin:23px 0 14px;
-}
-.welcome {
-  background:var(--light);
-  border-radius:18px;
-  padding:19px;
-  display:flex;
-  align-items:center;
-  gap:13px;
-}
-.welcome-icon { font-size:31px; }
-.welcome strong { display:block; margin-bottom:5px; }
-.welcome small { color:var(--muted); line-height:1.5; }
-.grid {
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:12px;
-}
-.tile {
-  background:var(--white);
-  border:1px solid #e8e7dd;
-  border-radius:17px;
-  padding:17px;
-  min-height:112px;
-  text-align:left;
-  color:var(--text);
-  cursor:pointer;
-}
-.tile .emoji { font-size:25px; display:block; margin-bottom:10px; }
-.tile strong { font-size:14px; }
-.tile small { display:block; color:var(--muted); margin-top:5px; }
-.horses { display:grid; gap:11px; }
-.horse {
-  background:var(--white);
-  border:1px solid #e8e7dd;
-  border-radius:16px;
-  padding:15px;
-  display:flex;
-  align-items:center;
-  gap:13px;
-}
-.horse-icon {
-  width:48px;height:48px;
-  border-radius:50%;
-  background:var(--light);
-  display:grid;
-  place-items:center;
-  font-size:25px;
-}
-.horse strong { display:block; font-family:Georgia,serif; font-size:18px; }
-.horse small { color:var(--muted); }
-.tag {
-  margin-left:auto;
-  background:#edf0e8;
-  color:var(--green);
-  padding:6px 9px;
-  border-radius:20px;
-  font-size:11px;
-}
-.note {
-  margin-top:18px;
-  padding:17px;
-  background:#f0eae1;
-  border-radius:17px;
-  color:#665744;
-  font-size:13px;
-  line-height:1.6;
-}
-nav {
-  position:fixed;
-  bottom:0;left:0;right:0;
-  background:rgba(255,254,250,.97);
-  border-top:1px solid #e8e7dd;
-  display:flex;
-  justify-content:space-around;
-  padding:11px 4px max(12px,env(safe-area-inset-bottom));
-}
-nav button {
-  border:0;background:none;color:var(--muted);
-  font-size:10px;cursor:pointer;
-  display:flex;flex-direction:column;align-items:center;gap:4px;
-}
-nav button span { font-size:20px; }
-nav button.active { color:var(--green); font-weight:bold; }
-.page { display:none; }
-.page.active { display:block; }
-.placeholder {
-  background:var(--white);
-  border:1px solid #e8e7dd;
-  border-radius:17px;
-  padding:22px;
-  line-height:1.6;
-  color:var(--muted);
-}
+@media (prefers-color-scheme:dark){:root{
+  --cream:#151a16;--card:#1d241f;--light:#232c25;--text:#e9ece4;--muted:#a3ab9f;--line:#2f3a32;
+  --okbg:#22332700;--warnbg:#3a231d;--brown:#c9a98b;color-scheme:dark}}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--cream);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
+h1,h2,h3{font-family:Georgia,"Times New Roman",serif;font-weight:normal;letter-spacing:-.01em;margin:0}
+h2{font-size:23px;margin:26px 0 12px}
+h3{font-size:18px}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--green)}
+@media (prefers-color-scheme:dark){a{color:#a9c4a6}}
+
+/* Kopf */
+header.app{background:var(--green);color:#fff;padding:calc(env(safe-area-inset-top) + 18px) 20px 22px;border-radius:0 0 26px 26px}
+header.app .row{display:flex;justify-content:space-between;align-items:center;gap:12px;max-width:720px;margin:auto}
+header.app h1{font-size:27px;line-height:1.15}
+header.app p{margin:4px 0 0;color:#dfe6da;font-size:14px}
+.avatar{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:15px;flex:none;background:var(--light);color:var(--green);border:0;overflow:hidden}
+header.app .avatar{background:#f3ecd9;cursor:pointer}
+.avatar.sm{width:28px;height:28px;font-size:12px}
+.avatar img{width:100%;height:100%;object-fit:cover}
+
+main{max-width:720px;margin:auto;padding:6px 16px calc(var(--navh) + env(safe-area-inset-bottom) + 28px)}
+
+/* Navigation */
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;background:color-mix(in srgb,var(--card) 96%,transparent);backdrop-filter:blur(8px);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+nav.tabs a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--muted);text-decoration:none;font-size:11px;padding:4px 0;position:relative;min-height:48px;justify-content:center}
+nav.tabs a svg{width:24px;height:24px}
+nav.tabs a.on{color:var(--green);font-weight:700}
+@media (prefers-color-scheme:dark){nav.tabs a.on{color:#a9c4a6}}
+.badge{position:absolute;top:2px;left:calc(50% + 6px);background:var(--warn);color:#fff;border-radius:10px;font-size:11px;min-width:18px;height:18px;padding:0 5px;display:grid;place-items:center;font-weight:700}
+
+/* Bausteine */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:12px}
+.card.soft{background:var(--light);border-color:transparent}
+.card.alert{background:var(--warnbg);border-color:transparent}
+.row{display:flex;align-items:center;gap:10px}
+.row.top{align-items:flex-start}
+.spread{justify-content:space-between}
+.wrap{flex-wrap:wrap}
+.grow{flex:1}
+.muted{color:var(--muted)}
+.small{font-size:14px}
+.tiny{font-size:12.5px}
+.stack>*+*{margin-top:10px}
+.list>*{border-bottom:1px solid var(--line);padding:12px 0}
+.list>*:last-child{border-bottom:0}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.btn{border:0;border-radius:12px;padding:11px 16px;min-height:44px;background:var(--green);color:#fff;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none}
+.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+.btn.light{background:var(--light);color:var(--green)}
+@media (prefers-color-scheme:dark){.btn.light{color:#cfe0cc}}
+.btn.warn{background:var(--warn)}
+.btn.sm{min-height:36px;padding:6px 12px;font-size:14px;border-radius:10px}
+.btn.block{width:100%}
+.btn:disabled{opacity:.5}
+.btn.big{min-height:58px;font-size:17px;border-radius:16px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:20px;padding:6px 12px;font-size:14px;cursor:pointer;min-height:36px}
+.chip.on{background:var(--green);border-color:var(--green);color:#fff}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.tag{display:inline-block;border-radius:20px;padding:2px 9px;font-size:12px;background:var(--light);color:var(--green);white-space:nowrap}
+@media (prefers-color-scheme:dark){.tag{color:#cfe0cc}}
+.tag.warn{background:var(--warnbg);color:var(--warn)}
+.tag.ok{background:var(--okbg);color:var(--ok)}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.dot.ja{background:var(--ok)}.dot.vielleicht{background:var(--maybe)}.dot.nein{background:var(--no)}.dot.keine{background:transparent;border:1.5px solid var(--no)}
+label{display:block;font-size:14px;color:var(--muted);margin:0 0 4px}
+input,select,textarea{width:100%;border:1px solid var(--line);border-radius:12px;padding:11px 12px;font-size:16px;background:var(--card);min-height:46px}
+textarea{min-height:84px;resize:vertical}
+input[type=checkbox],input[type=radio]{width:22px;height:22px;min-height:0;accent-color:var(--green);flex:none}
+.check{display:flex;align-items:center;gap:10px;color:var(--text);font-size:15px;margin:0;min-height:40px}
+.field{margin-bottom:12px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{border:0;background:var(--card);padding:9px 4px;min-height:42px;font-size:14px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on.ja{background:var(--ok);color:#fff}.seg button.on.vielleicht{background:var(--maybe);color:#fff}.seg button.on.nein{background:#7d8279;color:#fff}
+.empty{color:var(--muted);font-size:15px;padding:6px 0}
+.hint{font-size:13.5px;color:var(--muted);margin-top:6px}
+.sectionhead{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.sectionhead a{font-size:14px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;text-decoration:none;color:var(--text);display:flex;flex-direction:column;gap:8px;min-height:104px}
+.tile svg{width:26px;height:26px;color:var(--green)}
+@media (prefers-color-scheme:dark){.tile svg{color:#a9c4a6}}
+.tile b{font-size:15px}
+.tile small{color:var(--muted)}
+
+/* Pferde */
+.horses{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.horse{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;text-decoration:none;color:var(--text)}
+.horse .pic{aspect-ratio:4/3;background:var(--light);display:grid;place-items:center;font-family:Georgia,serif;font-size:42px;color:var(--green)}
+.horse .pic img{width:100%;height:100%;object-fit:cover}
+.horse .t{padding:10px 12px}
+.horse .t b{font-family:Georgia,serif;font-weight:normal;font-size:18px;display:block}
+.hero{border-radius:20px;overflow:hidden;background:var(--light);aspect-ratio:16/10;display:grid;place-items:center;font-family:Georgia,serif;font-size:64px;color:var(--green);position:relative}
+.hero img{width:100%;height:100%;object-fit:cover}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:15px}
+.kv dt{color:var(--muted)}.kv dd{margin:0}
+.hay{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;text-align:center}
+.hay div{background:var(--light);border-radius:12px;padding:10px 4px}
+.hay b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.hay span{font-size:12px;color:var(--muted)}
+.week{display:grid;gap:6px}
+.week .d{display:grid;grid-template-columns:2.6em 1fr;gap:10px;align-items:start;padding:8px 0;border-bottom:1px solid var(--line)}
+.week .d:last-child{border-bottom:0}
+.week .d>b{font-size:14px;color:var(--muted);padding-top:2px}
+
+/* Dienste */
+.slot .who{display:flex;align-items:center;gap:10px;margin:10px 0}
+.votes{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13.5px;color:var(--muted);margin-top:10px}
+.votes span{display:inline-flex;align-items:center;gap:6px}
+.weekend-mini{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px}
+.weekend-mini a{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;text-decoration:none;color:var(--text);font-size:14px}
+.weekend-mini a.free{border-style:dashed;border-color:var(--maybe)}
+.weekend-mini a b{display:block;font-size:13px;color:var(--muted);font-weight:500}
+
+/* Aufgaben */
+.task{display:flex;gap:12px;align-items:flex-start}
+.task .cb{width:28px;height:28px;border-radius:8px;border:2px solid var(--sage);background:transparent;flex:none;cursor:pointer;display:grid;place-items:center;margin-top:1px}
+.task .cb.done{background:var(--ok);border-color:var(--ok);color:#fff}
+.task.done .title{text-decoration:line-through;color:var(--muted)}
+.ppl{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.person{display:inline-flex;align-items:center;gap:6px;background:var(--light);border-radius:20px;padding:2px 10px 2px 2px;font-size:13.5px}
+
+/* Chat */
+.chatview{display:flex;flex-direction:column;min-height:calc(100dvh - 210px)}
+.msgs{flex:1;display:flex;flex-direction:column;gap:6px;padding-bottom:12px}
+.msg{max-width:82%;padding:8px 12px;border-radius:16px;background:var(--card);border:1px solid var(--line);align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.me{align-self:flex-end;background:var(--green);color:#fff;border-color:var(--green)}
+.msg .who{font-size:12px;font-weight:700;color:var(--brown);display:block}
+.msg time{display:block;font-size:11px;opacity:.7;text-align:right;margin-top:2px}
+.daysep{align-self:center;font-size:12px;color:var(--muted);margin:10px 0 4px}
+.composer{position:sticky;bottom:calc(var(--navh) + env(safe-area-inset-bottom));background:var(--cream);padding:8px 0;display:flex;gap:8px;align-items:flex-end}
+.composer textarea{min-height:46px;max-height:140px;border-radius:22px}
+.composer .btn{border-radius:50%;width:46px;height:46px;padding:0;flex:none}
+
+/* Kalender */
+.month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center;font-size:14px}
+.month .h{font-size:12px;color:var(--muted);padding:4px 0}
+.month button{border:0;background:transparent;border-radius:10px;padding:6px 0 4px;min-height:44px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px}
+.month button.other{opacity:.35}
+.month button.today{background:var(--light);font-weight:700}
+.month button .ds{display:flex;gap:2px;height:6px}
+.month button .ds i{width:5px;height:5px;border-radius:50%;background:var(--sage)}
+.month button .ds i.e{background:var(--brown)}.month button .ds i.a{background:var(--no)}.month button .ds i.d{background:var(--green)}
+.agenda .day{padding:10px 0;border-bottom:1px solid var(--line)}
+.agenda .day>b{font-size:14px;color:var(--muted);display:block;margin-bottom:6px;font-weight:600}
+.agenda .day.today>b{color:var(--green)}
+.item{display:flex;gap:10px;align-items:flex-start;padding:5px 0;cursor:pointer}
+.item .bar{width:4px;align-self:stretch;border-radius:2px;background:var(--sage);flex:none}
+.item .bar.event{background:var(--brown)}.item .bar.absence{background:var(--no)}.item .bar.duty{background:var(--green)}.item .bar.task{background:var(--maybe)}
+
+/* Overlays */
+.sheet-bg{position:fixed;inset:0;background:rgba(20,25,20,.45);z-index:40;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--cream);width:100%;max-width:640px;max-height:92dvh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom))}
+.sheet .grab{width:44px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 12px}
+.sheet h3{font-size:21px;margin-bottom:14px}
+@media (min-width:700px){.sheet-bg{align-items:center}.sheet{border-radius:22px}}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--navh) + env(safe-area-inset-bottom) + 14px);z-index:60;background:var(--text);color:var(--cream);padding:11px 16px;border-radius:12px;font-size:15px;max-width:min(92vw,520px);box-shadow:0 6px 20px rgba(0,0,0,.18)}
+.toast.err{background:var(--warn);color:#fff}
+
+/* Login */
+.login{min-height:100dvh;display:grid;place-items:center;padding:24px 18px;background:var(--green)}
+.login .box{background:var(--cream);border-radius:22px;padding:26px 22px;width:100%;max-width:400px}
+.login h1{font-size:30px;color:var(--green);margin:10px 0 4px}
+@media (prefers-color-scheme:dark){.login h1{color:#cfe0cc}}
+.login img{width:64px;height:64px;border-radius:16px}
+.loading{padding:40px 0;text-align:center;color:var(--muted)}
 </style>
 </head>
 <body>
-
-<div id="login-screen" style="display:none;min-height:100vh;background:#faf8f1;padding:40px 22px;box-sizing:border-box;">
-  <div style="max-width:420px;margin:50px auto;background:#fffefa;padding:28px;border-radius:20px;border:1px solid #e8e7dd;">
-    <h1 style="color:#344b3b;font-family:Georgia,serif;">🐴 Ponyhof Manager</h1>
-    <p style="color:#81877d;">Schön, dass du wieder da bist!</p>
-    <form id="login-form">
-      <label for="login-email">E-Mail-Adresse</label>
-      <input id="login-email" type="email" required autocomplete="username" style="display:block;width:100%;box-sizing:border-box;padding:14px;margin:8px 0 18px;border:1px solid #ddd;border-radius:10px;">
-      <label for="login-password">Passwort</label>
-      <input id="login-password" type="password" required autocomplete="current-password" style="display:block;width:100%;box-sizing:border-box;padding:14px;margin:8px 0 18px;border:1px solid #ddd;border-radius:10px;">
-      <button type="submit" style="width:100%;padding:15px;background:#344b3b;color:white;border:0;border-radius:12px;font-size:16px;">Anmelden</button>
-      <p id="login-error" style="color:#a33;"></p>
-    </form>
-  </div>
+<div id="login" class="login" hidden></div>
+<div id="app" hidden>
+  <header class="app"><div class="row">
+    <div><h1 id="hTitle">Ponyhof</h1><p id="hSub"></p></div>
+    <button class="avatar" id="meBtn" aria-label="Mein Profil"></button>
+  </div></header>
+  <main id="view"><div class="loading">Lädt …</div></main>
+  <nav class="tabs" id="tabs">
+    <a href="#start" data-t="start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5h4v5"/></svg>Start</a>
+    <a href="#dienste" data-t="dienste"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="m9 15 2 2 4-4"/></svg>Dienste</a>
+    <a href="#aufgaben" data-t="aufgaben"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/></svg>Aufgaben</a>
+    <a href="#chat" data-t="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 5.5h16v11H9l-5 4z"/></svg>Chat<span class="badge" id="chatBadge" hidden></span></a>
+    <a href="#mehr" data-t="mehr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>Mehr</a>
+  </nav>
 </div>
-<header>
-  <div class="topline">
-    <span>🌿 UNSER STALL · UNSER TEAM</span>
-    <span>🐴</span>
-  </div>
-  <h1>Ponyhof Manager</h1>
-  <p>Alles rund um unsere Pferde. Gemeinsam organisiert.</p>
-</header>
-
-<main>
-  <section class="page active" id="dashboard">
-    <div class="welcome">
-      <div class="welcome-icon">🌾</div>
-      <div>
-        <strong>Willkommen auf dem Ponyhof!</strong>
-        <small>Schön, dass du da bist. Hier findest du alles für unseren Stallalltag.</small>
-      </div>
-    </div>
-
-    <h2 class="section-title">Unsere Stallverwaltung</h2>
-    <div class="grid">
-      <button class="tile" onclick="showPage('kalender')">
-        <span class="emoji">🗓️</span>
-        <strong>Kalender</strong>
-        <small>Termine &amp; Erinnerungen</small>
-      </button>
-      <button class="tile" onclick="showPage('aufgaben')">
-        <span class="emoji">☑️</span>
-        <strong>Aufgaben</strong>
-        <small>Wer macht was?</small>
-      </button>
-      <button class="tile" onclick="showPage('fuetterung')">
-        <span class="emoji">🌾</span>
-        <strong>Fütterungsplan</strong>
-        <small>Heu &amp; Kraftfutter</small>
-      </button>
-      <button class="tile" onclick="showPage('pferde')">
-        <span class="emoji">🐎</span>
-        <strong>Meine Pferde</strong>
-        <small>Gesundheit &amp; Training</small>
-      </button>
-    </div>
-
-    <h2 class="section-title">Unsere Pferdebande</h2>
-    <div class="horses">
-      <div class="horse">
-        <div class="horse-icon">🐴</div>
-        <div><strong>Vinci</strong><small>Aileen · Dunkelbraun</small></div>
-        <span class="tag">Pony</span>
-      </div>
-      <div class="horse">
-        <div class="horse-icon">🐴</div>
-        <div><strong>Fabius</strong><small>Jessi · Brauner Roan</small></div>
-        <span class="tag">Pony</span>
-      </div>
-      <div class="horse">
-        <div class="horse-icon">🐴</div>
-        <div><strong>Louis</strong><small>Marie · Dunkelbraun</small></div>
-        <span class="tag">Pferd</span>
-      </div>
-      <div class="horse">
-        <div class="horse-icon">🐎</div>
-        <div><strong>Dancer</strong><small>Anni · Quarter Horse Pinto</small></div>
-        <span class="tag">Pferd</span>
-      </div>
-    </div>
-
-    <div class="note">
-      ✨ <strong>Gemeinsam läuft der Stallalltag leichter.</strong><br>
-      Termine, Fütterung, Aufgaben und Training an einem Ort.
-    </div>
-  </section>
-
-  <section class="page" id="kalender">
-    <h2 class="section-title">🗓️ Stallkalender</h2>
-    <div class="placeholder">Hier sammeln wir künftig Stalltermine, Impfungen, Hufschmied-Termine und automatische Erinnerungen an die Stallmiete.</div>
-  </section>
-
-  <section class="page" id="aufgaben">
-    <h2 class="section-title">☑️ Unsere Aufgaben</h2>
-    <div class="placeholder">Hier organisieren wir gemeinsame und persönliche Aufgaben mit Zuständigkeiten, Fälligkeiten und Kommentaren.</div>
-  </section>
-
-  <section class="page" id="fuetterung">
-    <h2 class="section-title">🌾 Fütterungsplan</h2>
-    <div class="placeholder">Hier verwalten wir die Heumengen in Kilogramm, Kraftfutter und individuelle Fütterungszeiten für jedes Pferd.</div>
-  </section>
-
-  <section class="page" id="pferde">
-    <h2 class="section-title">🐎 Pferdeverwaltung</h2>
-    <div class="placeholder">Hier entstehen die persönlichen Pferdeprofile mit Gesundheitsdaten, Terminen, Fütterung und individuellen Trainingsplänen.</div>
-  </section>
-
-  <section class="page" id="chat">
-    <h2 class="section-title">💬 Stallchat</h2>
-    <div class="placeholder">Hier bekommt unser Team einen gemeinsamen Gruppenchat und persönliche Nachrichten.</div>
-  </section>
-</main>
-
-<nav>
-  <button class="active" onclick="showPage('dashboard',this)"><span>🏡</span>Start</button>
-  <button onclick="showPage('kalender',this)"><span>🗓️</span>Kalender</button>
-  <button onclick="showPage('aufgaben',this)"><span>☑️</span>Aufgaben</button>
-  <button onclick="showPage('pferde',this)"><span>🐴</span>Pferde</button>
-  <button onclick="showPage('chat',this)"><span>💬</span>Chat</button>
-</nav>
-
-<script>
-function showPage(id,button) {
-  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
-  document.getElementById(id).classList.add('active');
-  document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));
-  if(button) button.classList.add('active');
-  else {
-    const match=[...document.querySelectorAll('nav button')]
-      .find(b=>b.getAttribute('onclick').includes("'"+id+"'"));
-    if(match) match.classList.add('active');
-  }
-  window.scrollTo(0,0);
-}
-</script>
-<script>
-window.supabaseClient = window.supabase.createClient(
-  'https://qknswcngtzjnyvxjheus.supabase.co',
- 'qknswcngtzjnyvxjheus'
-);
-</script>
-<script>
-const loginScreen = document.getElementById('login-screen');
-const loginForm = document.getElementById('login-form');
-const loginError = document.getElementById('login-error');
-
-function showLogin(isLoggedIn) {
-  loginScreen.style.display = isLoggedIn ? 'none' : 'block';
-  document.querySelector('header').style.display =
-    isLoggedIn ? '' : 'none';
-  document.querySelector('main').style.display =
-    isLoggedIn ? '' : 'none';
-  document.querySelector('nav').style.display =
-    isLoggedIn ? '' : 'none';
-}
-
-loginForm.addEventListener('submit', async function(event) {
-  event.preventDefault();
-
-  loginError.textContent = 'Anmeldung läuft ...';
-
-  const email = document.getElementById('login-email').value;
-  const password = document.getElementById('login-password').value;
-
-  const { data, error } =
-    await window.supabaseClient.auth.signInWithPassword({
-      email: email,
-      password: password
-    });
-
-  if (error) {
-    loginError.textContent = 'Anmeldung fehlgeschlagen: ' + error.message;
-    return;
-  }
-
-  showLogin(true);
-});
-
-window.supabaseClient.auth.onAuthStateChange((event, session) => {
-  showLogin(!!session);
-});
-
-window.supabaseClient.auth.getSession().then(({ data, error }) => {
-  showLogin(!!data.session);
-});
-</script>
+<script src="vendor-supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
