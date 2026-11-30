@@ -131,6 +131,23 @@ async function onEvent(type: string, r: Record<string, any>, actor: string | nul
     const time = r.all_day ? "" : ", " + when.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: TZ }) + " Uhr";
     return send(others(r.created_by), { title: `Neuer Termin: ${r.title}`, body: `${deDate(day)}${time} · eingetragen von ${who}`, url: "#kalender", tag: `event-${r.id}` });
   }
+  if (type === "absence") {
+    const { data: hs } = await db.from("horses").select("id, name").eq("owner_id", r.user_id);
+    if (!hs?.length) return 0;
+    const { data: cs } = await db.from("horse_contacts").select("horse_id, user_id").in("horse_id", hs.map((h) => h.id)).not("user_id", "is", null);
+    const who = await nameOf(r.user_id);
+    const span = r.start_date === r.end_date ? deDate(r.start_date) : `${deDate(r.start_date)} bis ${deDate(r.end_date)}`;
+    let n = 0;
+    for (const uid of new Set((cs ?? []).map((c) => c.user_id).filter((u) => u !== r.user_id))) {
+      const names = hs.filter((h) => (cs ?? []).some((c) => c.user_id === uid && c.horse_id === h.id)).map((h) => h.name).join(" und ");
+      n += await send([uid], {
+        title: `${who} ist nicht im Stall`,
+        body: `${span}${r.note ? ` (${short(r.note, 60)})` : ""}. Du bist als Vertretung für ${names} eingetragen.`,
+        url: "#kalender", tag: `absence-${r.id}`,
+      });
+    }
+    return n;
+  }
   if (type === "event_join") {
     const { data: e } = await db.from("events").select("title, created_by").eq("id", r.event_id).maybeSingle();
     if (!e || e.created_by === r.user_id) return 0;
@@ -162,6 +179,13 @@ async function reminders(force: boolean) {
         body: age > 0 ? `${h.name} wird heute ${age}. Ein Leckerli zur Feier?` : `Alles Gute, ${h.name}!`,
         url: `#pferd/${h.id}`, tag: `bday-${h.id}`,
       });
+    }
+    const { data: ppl } = await db.from("profiles").select("id, display_name, birthday").eq("active", true).not("birthday", "is", null);
+    for (const p of (ppl ?? []).filter((p) => String(p.birthday).slice(5) === now.date.slice(5))) {
+      out.birthday += await send(members.map((m) => m.id).filter((id) => id !== p.id), {
+        title: `${p.display_name} hat heute Geburtstag!`, body: "Vergiss nicht zu gratulieren.", url: "#chat", tag: `bday-p-${p.id}`,
+      });
+      out.birthday += await send([p.id], { title: `Alles Gute, ${p.display_name}!`, body: "Der ganze Stall wünscht dir einen schönen Geburtstag.", url: "#start", tag: `bday-p-${p.id}` });
     }
   }
   if (!force && now.hour !== 18) return { ...out, hour: now.hour };

@@ -34,6 +34,8 @@ Deno.serve(async (req) => {
       const id = data.user!.id;
       await admin.from("profiles").update({ role: b.role === "admin" ? "admin" : "member", display_name: name, must_change_password: true }).eq("id", id);
       if (b.horse_id) await admin.from("horses").update({ owner_id: id }).eq("id", b.horse_id);
+      // Pferde, bei denen dieser Name als Besitzer eingetragen ist, automatisch verknüpfen
+      await admin.from("horses").update({ owner_id: id }).is("owner_id", null).ilike("owner_name", name.replace(/[\\%_]/g, (c) => "\\" + c));
       return json({ id });
     }
     if (b.action === "reset_password") {

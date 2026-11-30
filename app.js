@@ -3,7 +3,7 @@
 {
 const CFG = window.PONYHOF;
 const sb = supabase.createClient(CFG.url, CFG.anonKey, { auth: { persistSession: true, autoRefreshToken: true } });
-const PROFILE_COLS = 'id, display_name, role, active, phone, email, must_change_password, created_at, color, avatar_path, avatar_horse_id';
+const PROFILE_COLS = 'id, display_name, role, active, phone, email, must_change_password, created_at, color, avatar_path, avatar_horse_id, birthday';
 
 /* ---------- Hilfsfunktionen ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -73,6 +73,24 @@ const S = { people: [], horses: [], slots: [], photoUrls: {}, avatarUrls: {} };
 const person = (id) => S.people.find((p) => p.id === id);
 const pname = (id) => person(id)?.display_name ?? 'Unbekannt';
 const horse = (id) => S.horses.find((h) => h.id === id);
+const ownerName = (h) => (h.owner_id ? pname(h.owner_id) : h.owner_name || 'ohne Besitzer');
+const ROLES = { vertretung: 'Vertretung', pflegebeteiligung: 'Pflegebeteiligung', partner: 'Partner/in', familie: 'Familie', tierarzt: 'Tierarzt', sonstiges: 'Kontakt' };
+const contactName = (c) => (c.user_id ? pname(c.user_id) : c.name);
+const DAYTIMES = ['morgens', 'mittags', 'abends'];
+// Wer ist laut Stalltage-Plan da? (App-Person oder Kontakt von außen)
+const careWho = (k, contacts) => {
+  if (k.user_id) return { name: pname(k.user_id), uid: k.user_id };
+  const c = contacts.find((x) => x.id === k.contact_id);
+  return c ? { name: contactName(c), uid: c.user_id, role: c.user_id ? null : ROLES[c.role] } : { name: 'Unbekannt' };
+};
+const contactPhone = (c) => c.phone || (c.user_id ? person(c.user_id)?.phone : '') || '';
+function personBirthday(p) {
+  if (!p?.birthday) return null;
+  const t = today(), md = p.birthday.slice(5);
+  let next = `${t.slice(0, 4)}-${md}`;
+  if (next < t) next = `${+t.slice(0, 4) + 1}-${md}`;
+  return { isToday: next === t, inDays: daysBetween(t, next), label: `${parse(next).getDate()}. ${MON[parse(next).getMonth()]}` };
+}
 const isAdmin = () => me?.role === 'admin';
 const active = () => S.people.filter((p) => p.active);
 const COLORS_P = ['#344b3b', '#80634c', '#b5462f', '#c08a2b', '#3f7d4e', '#2f6f8f', '#6a4c93', '#c2577a', '#4f6d7a', '#8a8f2e'];
@@ -201,7 +219,7 @@ ROUTES.start = async () => {
   const lastDay = iso(new Date(parse(t).getFullYear(), parse(t).getMonth() + 1, 0));
   const rentSoon = daysBetween(t, lastDay) <= 4;
   const myHorseIds = S.horses.filter((h) => h.owner_id === me.id).map((h) => h.id);
-  const [help, tasks, events, abs, hof, asg, rent, parts, health] = await Promise.all([
+  const [help, tasks, events, abs, hof, asg, rent, parts, health, contacts, careToday] = await Promise.all([
     run(sb.from('help_requests').select('*').gte('date', t).neq('status', 'zurückgezogen').order('date').order('created_at')),
     run(sb.from('tasks').select('*, task_assignees(user_id)').eq('status', 'offen').order('due_date', { nullsFirst: false })),
     run(sb.from('events').select('*').gte('starts_at', new Date(new Date().setHours(0, 0, 0, 0)).toISOString()).order('starts_at').limit(4)),
@@ -211,7 +229,14 @@ ROUTES.start = async () => {
     rentSoon ? run(sb.from('rent_payments').select('user_id').eq('month', month)) : [],
     run(sb.from('event_participants').select('event_id')),
     myHorseIds.length ? run(sb.from('horse_health').select('*').in('horse_id', myHorseIds).not('next_due', 'is', null).order('date', { ascending: false })) : [],
+    run(sb.from('horse_contacts').select('id, horse_id, user_id, name, role')),
+    run(sb.from('horse_care').select('*').eq('weekday', isoWd(t))),
   ]);
+  const pbdays = active().map((p) => ({ p, b: personBirthday(p) })).filter((x) => x.b && x.b.inDays <= 7).sort((a, b) => a.b.inDays - b.b.inDays);
+  const subsFor = (uid) => S.horses.filter((h) => h.owner_id === uid).map((h) => {
+    const v = contacts.filter((c) => c.horse_id === h.id && c.role === 'vertretung').map((c) => (c.user_id ? pname(c.user_id) : c.name));
+    return v.length ? `Vertretung für ${esc(h.name)}: ${esc(v.join(', '))}` : '';
+  }).filter(Boolean).join('; ');
   const seenH = new Set();
   const dueSoon = health.filter((x) => { const k = x.horse_id + x.kind + x.title.toLowerCase(); if (seenH.has(k)) return false; seenH.add(k); return x.next_due <= addDays(t, 14); });
   const bdays = S.horses.map((h) => ({ h, b: birthdayInfo(h) })).filter((x) => x.b && x.b.inDays <= 7).sort((a, b) => a.b.inDays - b.b.inDays);
@@ -225,12 +250,18 @@ ROUTES.start = async () => {
   view.innerHTML = `
   ${pushBox}
   ${bdays.filter((x) => x.b.isToday).map((x) => `<a href="#pferd/${x.h.id}" class="card" style="display:block;margin-top:14px;background:#fdf0c8;border-color:transparent;color:#4a3b12;text-decoration:none"><b>${esc(x.h.name)} hat heute Geburtstag!</b><div class="small">${x.b.age > 0 ? `Wird ${x.b.age}. ` : ''}Ein Leckerli zur Feier?</div></a>`).join('')}
+  ${pbdays.filter((x) => x.b.isToday).map((x) => `<a href="#chat" class="card" style="display:block;margin-top:14px;background:#fdf0c8;border-color:transparent;color:#4a3b12;text-decoration:none">${x.p.id === me.id ? `<b>Alles Gute zum Geburtstag, ${esc(me.display_name)}!</b><div class="small">Der ganze Stall wünscht dir einen schönen Tag.</div>` : `<b>${esc(x.p.display_name)} hat heute Geburtstag!</b><div class="small">Schreib ihr im Chat einen Gruß.</div>`}</a>`).join('')}
+  ${pbdays.filter((x) => !x.b.isToday).length ? `<p class="hint">${pbdays.filter((x) => !x.b.isToday).map((x) => `${esc(x.p.display_name)} hat ${x.b.inDays === 1 ? 'morgen' : `am ${x.b.label}`} Geburtstag.`).join(' ')}</p>` : ''}
   ${dueSoon.length ? `<div class="card alert" style="margin-top:14px"><b>Bald fällig</b>${dueSoon.map((x) => `<a href="#pferd/${x.horse_id}" class="row spread" style="color:inherit;text-decoration:none;margin-top:6px"><span>${esc(horse(x.horse_id)?.name || '')}: ${esc(x.title)}</span><span class="small">${x.next_due < t ? 'überfällig' : fmtDay(x.next_due)}</span></a>`).join('')}</div>` : ''}
   ${rentSoon ? `<div class="card ${rentPaid ? 'soft' : 'alert'}" style="margin-top:14px"><b>Stallmiete ${MON[parse(t).getMonth()]}</b><div class="small">${rentPaid ? 'Ist bei dir erledigt. Danke!' : `Bitte bis ${fmtDay(lastDay, 1)} passend bereithalten.`}</div></div>` : ''}
   <button class="btn big block" id="helpBtn" style="margin-top:14px">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v3M5.6 5.6l2.1 2.1M3 12h3M18.4 5.6l-2.1 2.1M21 12h-3"/><path d="M8 21h8M9 17h6a5 5 0 1 0-6 0Z"/></svg>
     Kann heute jemand für mich?</button>
   ${help.length ? `<h2>Hilfe gesucht</h2>${help.map(helpCard).join('')}` : ''}
+
+  ${careToday.length ? `<h2>Heute im Stall</h2><div class="card">${DAYTIMES.filter((dt) => careToday.some((k) => k.daytime === dt)).map((dt) => `<div style="margin-bottom:8px"><b class="small muted">${dt}</b>${careToday.filter((k) => k.daytime === dt).map((k) => {
+      const w = careWho(k, contacts); const h = horse(k.horse_id); const away = w.uid && absentToday.some((a) => a.user_id === w.uid);
+      return `<div class="row" style="margin-top:4px">${w.uid ? avatar(w.uid, 1) : `<span class="avatar sm" aria-hidden="true">${esc(initials(w.name))}</span>`}<span class="grow">${esc(w.name)}${w.role ? ` <span class="tag">${esc(w.role)}</span>` : ''} <span class="muted small">· ${esc(h?.name || '')}</span></span>${away ? '<span class="tag warn">abwesend, Ersatz nötig</span>' : ''}</div>`; }).join('')}</div>`).join('')}</div>` : ''}
 
   <div class="sectionhead"><h2>Dieses Wochenende</h2><a href="#dienste">Alle Dienste</a></div>
   <div class="weekend-mini">${S.slots.filter((s) => s.active).map((s) => {
@@ -244,7 +275,7 @@ ROUTES.start = async () => {
 
   <div class="sectionhead"><h2>Nächste Termine</h2><a href="#kalender">Kalender</a></div>
   <div class="card">${events.length ? `<div class="list">${events.map((e) => `<div class="row" data-sev="${e.id}" style="cursor:pointer"><div class="grow"><b>${esc(e.title)}</b>${e.horse_id ? ` <span class="tag">${esc(horse(e.horse_id)?.name || '')}</span>` : ''}<div class="small muted">${fmtDay(dayOfTs(e.starts_at), 1)}${e.all_day ? '' : ', ' + fmtTime(e.starts_at) + ' Uhr'}${e.location ? ' · ' + esc(e.location) : ''}${(() => { const n = parts.filter((p) => p.event_id === e.id).length; return n ? ` · ${n} dabei` : ''; })()}</div></div></div>`).join('')}</div>` : '<p class="empty">Keine Termine eingetragen.</p>'}
-  ${absentToday.length ? `<p class="hint" style="margin-top:10px">Heute nicht im Stall: ${absentToday.map((a) => esc(pname(a.user_id))).join(', ')}</p>` : ''}</div>
+  ${absentToday.length ? `<p class="hint" style="margin-top:10px">Heute nicht im Stall: ${absentToday.map((a) => { const v = subsFor(a.user_id); return esc(pname(a.user_id)) + (v ? ` (${v})` : ''); }).join(', ')}</p>` : ''}</div>
 
   <h2>Hof</h2>
   <div class="grid2">
@@ -257,13 +288,13 @@ ROUTES.start = async () => {
   <div class="horses">${S.horses.map(horseTile).join('')}</div>`;
 
   $('#helpBtn').onclick = helpSheet;
-  if (bdays.some((x) => x.b.isToday)) { const k = 'bday-start-' + t; try { if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, 1); celebrate('regen'); } } catch { /* egal */ } }
+  if (bdays.some((x) => x.b.isToday) || pbdays.some((x) => x.b.isToday)) { const k = 'bday-start-' + t; try { if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, 1); celebrate('regen'); } } catch { /* egal */ } }
   $$('[data-sev]').forEach((b) => (b.onclick = () => eventDetail(events.find((e) => e.id === b.dataset.sev))));
   bindHelp(view);
   bindTasks(view);
   bindPushBox(view);
 };
-const horseTile = (h) => `<a class="horse" href="#pferd/${h.id}"><div class="pic">${horsePic(h)}</div><div class="t"><b>${esc(h.name)}</b><span class="small muted">${esc(h.owner_id ? pname(h.owner_id) : 'ohne Besitzer')}</span>${h.status_tags?.length ? `<div class="tiny" style="color:var(--green);margin-top:2px">${esc(h.status_tags.slice(0, 2).join(' · '))}</div>` : ''}${birthdayInfo(h)?.isToday ? '<div class="tiny" style="color:var(--warn)">hat heute Geburtstag!</div>' : ''}</div></a>`;
+const horseTile = (h) => `<a class="horse" href="#pferd/${h.id}"><div class="pic">${horsePic(h)}</div><div class="t"><b>${esc(h.name)}</b><span class="small muted">${esc(ownerName(h))}</span>${h.status_tags?.length ? `<div class="tiny" style="color:var(--green);margin-top:2px">${esc(h.status_tags.slice(0, 2).join(' · '))}</div>` : ''}${birthdayInfo(h)?.isToday ? '<div class="tiny" style="color:var(--warn)">hat heute Geburtstag!</div>' : ''}</div></a>`;
 
 function helpCard(r) {
   const h = horse(r.horse_id);
@@ -283,10 +314,18 @@ function helpSheet() {
   const quick = ['Füttern morgens', 'Füttern abends', 'Rausbringen', 'Reinholen', 'Decke wechseln', 'Misten'];
   sheet('Kann heute jemand?', `<form id="hf">
     <div class="field"><label for="hh">Für welches Pferd?</label><select id="hh" name="horse_id">${horseOptions(myHorse?.id, 'Kein bestimmtes Pferd')}</select></div>
+    <p class="hint" id="hsub" style="margin-top:-6px"></p>
     <div class="field"><label>Wann?</label><div class="chips" id="hdc"><button type="button" class="chip on" data-d="${today()}">Heute</button><button type="button" class="chip" data-d="${addDays(today(), 1)}">Morgen</button><input type="date" id="hdate" name="date" value="${today()}" style="width:auto;min-height:36px;padding:4px 10px"></div></div>
     <div class="field"><label for="hw">Was ist zu tun?</label><div class="chips" style="margin-bottom:8px">${quick.map((q) => `<button type="button" class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
     <textarea id="hw" name="what" required placeholder="z. B. Bitte abends füttern und Decke drauf, ich schaffe es nicht vor 21 Uhr."></textarea></div>
     <button class="btn block big">An alle senden</button><p class="hint">Alle im Stall bekommen eine Push-Nachricht. Wer übernimmt, tippt auf „Mach ich“.</p></form>`, (r, close) => {
+    const showSub = async () => {
+      const hid = $('#hh', r).value;
+      if (!hid) return ($('#hsub', r).textContent = '');
+      const { data } = await sb.from('horse_contacts').select('*').eq('horse_id', hid).eq('role', 'vertretung');
+      $('#hsub', r).innerHTML = data?.length ? 'Eingetragene Vertretung: ' + data.map((c) => esc(contactName(c)) + (contactPhone(c) ? ` (<a href="tel:${esc(contactPhone(c).replace(/[^+0-9]/g, ''))}">${esc(contactPhone(c))}</a>)` : '')).join(', ') : '';
+    };
+    $('#hh', r).onchange = showSub; showSub();
     $$('[data-d]', r).forEach((b) => (b.onclick = () => { $('#hdate', r).value = b.dataset.d; $$('[data-d]', r).forEach((x) => x.classList.toggle('on', x === b)); }));
     $$('[data-q]', r).forEach((b) => (b.onclick = () => { const t = $('#hw', r); t.value = t.value ? t.value.replace(/\s*$/, ', ') + b.dataset.q : b.dataset.q; }));
     $('#hf', r).onsubmit = async (e) => {
@@ -816,10 +855,12 @@ ROUTES.pferd = async (id) => {
   if (!h) { location.hash = '#pferde'; return; }
   const canEdit = isAdmin() || h.owner_id === me.id;
   head(h.name, [h.kind, h.breed].filter(Boolean).join(' · '));
-  const [plan, log, health] = await Promise.all([
+  const [plan, log, health, contacts, care] = await Promise.all([
     run(sb.from('training_plan').select('*').eq('horse_id', id).order('weekday').order('created_at')),
     run(sb.from('training_log').select('*').eq('horse_id', id).gte('date', addDays(today(), -7 * 27)).order('date', { ascending: false }).order('created_at', { ascending: false })),
     run(sb.from('horse_health').select('*').eq('horse_id', id).order('date', { ascending: false })),
+    run(sb.from('horse_contacts').select('*').eq('horse_id', id).order('created_at')),
+    run(sb.from('horse_care').select('*').eq('horse_id', id).order('weekday')),
   ]);
   const total = ['hay_morning', 'hay_noon', 'hay_evening'].reduce((s, k) => s + (+h[k] || 0), 0);
   const bd = birthdayInfo(h);
@@ -846,7 +887,7 @@ ROUTES.pferd = async (id) => {
     ${h.status_at ? `<div class="tiny muted" style="margin-top:6px">${esc(pname(h.status_by))}, ${dayOfTs(h.status_at) === today() ? 'heute ' + fmtTime(h.status_at) : fmtDay(dayOfTs(h.status_at))}</div>` : ''}</div>
 
   <div class="card"><dl class="kv">
-    <dt>Besitzer</dt><dd>${esc(owner ? owner.display_name : '–')}${owner?.phone ? ` · <a href="tel:${esc(owner.phone)}">${esc(owner.phone)}</a>` : ''}</dd>
+    <dt>Besitzer</dt><dd>${esc(owner ? owner.display_name : h.owner_name || '–')}${!owner && h.owner_name ? ' <span class="tag">noch ohne App</span>' : ''}${owner?.phone ? ` · <a href="tel:${esc(owner.phone)}">${esc(owner.phone)}</a>` : ''}</dd>
     ${h.breed ? `<dt>Rasse</dt><dd>${esc(h.breed)}</dd>` : ''}
     ${bd ? `<dt>Geburtstag</dt><dd>${parse(h.birthday).getDate()}. ${MON[parse(h.birthday).getMonth()]} ${h.birthday.slice(0, 4)}${bd.isToday ? '' : ` · in ${bd.inDays} Tagen wird ${esc(h.name)} ${bd.age}`}</dd>` : h.birth_year ? `<dt>Jahrgang</dt><dd>${h.birth_year} (${new Date().getFullYear() - h.birth_year} Jahre)</dd>` : ''}
     ${h.description ? `<dt>Aussehen</dt><dd>${esc(h.description)}</dd>` : ''}</dl>
@@ -856,6 +897,14 @@ ROUTES.pferd = async (id) => {
   <h2>Das solltest du wissen</h2>
   <div class="card">${know.length ? `<dl class="kv">${know.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v).replace(/\n/g, '<br>')}</dd>`).join('')}</dl>` : `<p class="empty">${canEdit ? 'Trag ein, was eine Vertretung wissen muss: Leckerli, Macken, Angstmacher, Tierarzt-Nummer.' : 'Noch nichts eingetragen.'}</p>`}
     ${canEdit ? '<button class="btn ghost sm" id="kEdit" style="margin-top:12px">Bearbeiten</button>' : ''}</div>
+
+  <div class="sectionhead"><h2>Stalltage</h2>${canEdit ? '<a href="#" id="careAdd">Eintragen</a>' : ''}</div>
+  <div class="card week">${care.length ? [1, 2, 3, 4, 5, 6, 7].map((d) => { const es = care.filter((k) => k.weekday === d).sort((a, b) => DAYTIMES.indexOf(a.daytime) - DAYTIMES.indexOf(b.daytime)); return `<div class="d"><b>${WDS[d]}</b><div>${es.map((k) => { const w = careWho(k, contacts); return `<div class="row spread"><span><span class="muted small">${k.daytime}</span> ${esc(w.name)}${w.role ? ` <span class="tag">${esc(w.role)}</span>` : ''}${k.notes ? `<br><span class="small muted">${esc(k.notes)}</span>` : ''}</span>${canEdit ? `<button class="btn ghost sm" data-cdel="${k.id}" aria-label="Entfernen">×</button>` : ''}</div>`; }).join('') || '<span class="muted small">–</span>'}</div></div>`; }).join('')
+    : `<p class="empty">${canEdit ? 'Wer kümmert sich an welchem Tag? Z. B. Mo abends du, Di abends deine Pflegebeteiligung. Das sehen alle auf der Startseite unter „Heute im Stall“.' : 'Noch keine festen Stalltage eingetragen.'}</p>`}</div>
+
+  <div class="sectionhead"><h2>Vertretung & Kontakte</h2>${canEdit ? '<a href="#" id="cAdd">Hinzufügen</a>' : ''}</div>
+  <div class="card">${contacts.length ? `<div class="list">${contacts.map((c) => { const ph = contactPhone(c); return `<div class="row top" ${canEdit ? `data-hc="${c.id}" style="cursor:pointer"` : ''}>${c.user_id ? avatar(c.user_id, 1) : `<span class="avatar sm" aria-hidden="true">${esc(initials(c.name))}</span>`}<div class="grow"><b>${esc(contactName(c))}</b> <span class="tag">${esc(ROLES[c.role])}</span>${c.notes ? `<div class="small muted">${esc(c.notes)}</div>` : ''}</div>${ph ? `<a class="btn light sm" href="tel:${esc(ph.replace(/[^+0-9]/g, ''))}">${esc(ph)}</a>` : ''}</div>`; }).join('')}</div>`
+    : `<p class="empty">${canEdit ? 'Wer springt ein, wenn du nicht kannst? Trag Personen aus dem Stall oder von außen ein, z. B. eine Pflegebeteiligung mit Telefonnummer.' : 'Noch niemand eingetragen.'}</p>`}</div>
 
   <h2>Fütterung</h2>
   <div class="card"><div class="hay">
@@ -885,6 +934,10 @@ ROUTES.pferd = async (id) => {
   $('#photo').onchange = (e) => uploadPhoto(h, e.target.files[0]);
   $('#hEdit').onclick = () => horseForm(h);
   $('#kEdit').onclick = () => knowForm(h);
+  $('#cAdd').onclick = (e) => { e.preventDefault(); contactForm(h); };
+  $('#careAdd').onclick = (e) => { e.preventDefault(); careForm(h, contacts); };
+  $$('[data-cdel]').forEach((b) => (b.onclick = async () => { await run(sb.from('horse_care').delete().eq('id', b.dataset.cdel)); rerender(); }));
+  $$('[data-hc]').forEach((b) => (b.onclick = (e) => { if (e.target.closest('a')) return; contactForm(h, contacts.find((c) => c.id === b.dataset.hc)); }));
   $('#fEdit').onclick = () => feedForm(h);
   $('#gAdd').onclick = (e) => { e.preventDefault(); healthForm(h); };
   $$('[data-hh]').forEach((b) => (b.onclick = () => healthForm(h, health.find((x) => x.id === b.dataset.hh))));
@@ -901,6 +954,58 @@ function statusForm(h) {
     const save = async (tags, note) => { await run(sb.rpc('set_horse_status', { h: h.id, tags, note })); await loadBase(); close(); toast('Status gespeichert.'); rerender(); };
     $('#sf', r).onsubmit = (e) => { e.preventDefault(); save($$('[name=tag]:checked', r).map((c) => c.value), $('#sn', r).value); };
     $('#sClr', r).onclick = () => save([], '');
+  });
+}
+function careForm(h, contacts) {
+  const ext = contacts.filter((c) => !c.user_id);
+  sheet(`Stalltage für ${h.name}`, `<form id="kf3">
+    <div class="field"><label>An welchen Tagen?</label><div class="chips" style="flex-wrap:wrap">${[1, 2, 3, 4, 5, 6, 7].map((d) => `<label class="chip"><input type="checkbox" name="wd" value="${d}" style="width:16px;height:16px"> ${WDS[d]}</label>`).join('')}</div></div>
+    <div class="field"><label>Wann?</label><div class="chips">${DAYTIMES.map((t, i) => `<label class="chip"><input type="radio" name="daytime" value="${t}" ${i === 2 ? 'checked' : ''} style="width:16px;height:16px"> ${t}</label>`).join('')}</div></div>
+    <div class="field"><label for="kw">Wer?</label><select id="kw" name="who">
+      <optgroup label="Aus dem Stall">${active().map((p) => `<option value="u:${p.id}" ${p.id === (h.owner_id || me.id) ? 'selected' : ''}>${esc(p.display_name)}</option>`).join('')}</optgroup>
+      ${ext.length ? `<optgroup label="Kontakte von außen">${ext.map((c) => `<option value="c:${c.id}">${esc(c.name)} (${esc(ROLES[c.role])})</option>`).join('')}</optgroup>` : ''}</select>
+      ${ext.length ? '' : '<div class="hint">Pflegebeteiligung oder Partner zuerst unter „Vertretung & Kontakte“ anlegen, dann stehen sie hier zur Auswahl.</div>'}</div>
+    <div class="field"><label for="kn">Notiz</label><input id="kn" name="notes" placeholder="z. B. reitet, füttert nur Kraftfutter"></div>
+    <button class="btn block big">Eintragen</button></form>`, (r, close) => {
+    $('#kf3', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      const days = $$('[name=wd]:checked', r).map((c) => +c.value);
+      if (!days.length) return toast('Bitte mindestens einen Tag wählen.', true);
+      const [kind, id] = f.who.split(':');
+      await run(sb.from('horse_care').insert(days.map((weekday) => ({ horse_id: h.id, weekday, daytime: f.daytime, user_id: kind === 'u' ? id : null, contact_id: kind === 'c' ? id : null, notes: f.notes.trim() || null }))));
+      close(); toast('Eingetragen.'); rerender();
+    };
+  });
+}
+function contactForm(h, c) {
+  const editing = !!c;
+  c = c || { role: 'vertretung' };
+  const ext = editing && !c.user_id;
+  sheet(editing ? 'Kontakt bearbeiten' : 'Vertretung & Kontakt', `<form id="cf2">
+    <div class="field"><label for="cr">Rolle</label><select id="cr" name="role">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${c.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <label class="check"><input type="radio" name="src" value="app" ${ext ? '' : 'checked'}> Person aus dem Stall</label>
+    <label class="check"><input type="radio" name="src" value="ext" ${ext ? 'checked' : ''}> Jemand von außen</label>
+    <div class="field" id="cApp" style="margin-top:8px"><select name="user_id" aria-label="Person">${peopleOptions(c.user_id, 'Person wählen')}</select></div>
+    <div id="cExt" style="margin-top:8px"><div class="field"><label for="cn">Name</label><input id="cn" name="name" value="${esc(c.name || '')}" placeholder="z. B. Lena (Pflegebeteiligung)"></div>
+      <div class="field"><label for="cp">Telefon</label><input id="cp" name="phone" type="tel" value="${esc(c.phone || '')}"></div></div>
+    <div class="field"><label for="cno">Notiz</label><input id="cno" name="notes" value="${esc(c.notes || '')}" placeholder="z. B. reitet Di und Do, kann füttern"></div>
+    <button class="btn block big">Speichern</button>
+    <p class="hint">Vertretungen aus dem Stall bekommen eine Nachricht, wenn du eine Abwesenheit einträgst. Telefonnummern sehen alle im Stall. Frag Personen von außen vorher, ob das in Ordnung ist.</p>
+    ${editing ? '<button type="button" class="btn ghost block" id="cdel">Entfernen</button>' : ''}</form>`, (r, close) => {
+    const sync = () => { const app = $('[name=src]:checked', r).value === 'app'; $('#cApp', r).hidden = !app; $('#cExt', r).hidden = app; };
+    $$('[name=src]', r).forEach((x) => (x.onchange = sync)); sync();
+    $('#cf2', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      const app = f.src === 'app';
+      if (app && !f.user_id) return toast('Bitte eine Person wählen.', true);
+      if (!app && !f.name.trim()) return toast('Bitte einen Namen eintragen.', true);
+      const row = { horse_id: h.id, role: f.role, user_id: app ? f.user_id : null, name: app ? null : f.name.trim(), phone: app ? null : f.phone.trim() || null, notes: f.notes.trim() || null };
+      if (editing) await run(sb.from('horse_contacts').update(row).eq('id', c.id)); else await run(sb.from('horse_contacts').insert(row));
+      close(); toast('Gespeichert.'); rerender();
+    };
+    $('#cdel', r)?.addEventListener('click', async () => { await run(sb.from('horse_contacts').delete().eq('id', c.id)); close(); rerender(); });
   });
 }
 function knowForm(h) {
@@ -979,14 +1084,16 @@ function horseForm(h) {
     ${h.birthday ? '' : `<div class="field"><label for="hy">Oder nur Jahrgang</label><input id="hy" name="birth_year" inputmode="numeric" value="${h.birth_year || ''}"></div>`}
     <div class="field"><label for="hb">Rasse</label><input id="hb" name="breed" value="${esc(h.breed || '')}"></div>
     <div class="field"><label for="hd">Aussehen</label><input id="hd" name="description" value="${esc(h.description || '')}" placeholder="z. B. Dunkelbraun, Stern"></div>
-    ${isAdmin() ? `<div class="field"><label for="ho">Besitzer</label><select id="ho" name="owner_id">${peopleOptions(h.owner_id, 'niemand')}</select></div>` : ''}
+    ${isAdmin() ? `<div class="grid2"><div class="field"><label for="ho">Besitzer (App-Konto)</label><select id="ho" name="owner_id">${peopleOptions(h.owner_id, 'noch kein Konto')}</select></div>
+    <div class="field"><label for="hon">oder Name</label><input id="hon" name="owner_name" value="${esc(h.owner_name || '')}" placeholder="z. B. Anni"></div></div>
+    <p class="hint" style="margin-top:-4px">Hat die Person noch kein Konto, trag den Namen ein. Beim Anlegen ihres Kontos wird das Pferd automatisch verknüpft.</p>` : ''}
     <div class="field"><label for="hno">Wichtig für alle</label><textarea id="hno" name="notes" placeholder="Allergien, Medikamente, Decke, Eigenheiten …">${esc(h.notes || '')}</textarea></div>
     <button class="btn block big">Speichern</button>${editing && isAdmin() ? '<br><button type="button" class="btn ghost block" id="hdel" style="margin-top:8px">Pferd entfernen</button>' : ''}</form>`, (r, close) => {
     $('#hf2', r).onsubmit = async (e) => {
       e.preventDefault();
       const f = formData(e.target);
       const row = { name: f.name.trim(), kind: f.kind, birthday: f.birthday || null, birth_year: f.birthday ? +f.birthday.slice(0, 4) : parseInt(f.birth_year) || null, breed: f.breed.trim() || null, description: f.description.trim() || null, notes: f.notes.trim() || null };
-      if (isAdmin()) row.owner_id = f.owner_id || null;
+      if (isAdmin()) { row.owner_id = f.owner_id || null; row.owner_name = f.owner_name.trim() || null; }
       if (editing) await run(sb.from('horses').update(row).eq('id', h.id)); else await run(sb.from('horses').insert(row));
       await loadBase(); close(); toast('Gespeichert.'); rerender();
     };
@@ -1177,7 +1284,8 @@ ROUTES.profil = async () => {
     <label class="btn light block" for="avf" style="color:var(--green)">Eigenes Bild hochladen</label><input type="file" id="avf" accept="image/*" hidden>
     ${me.avatar_path || me.avatar_horse_id ? '<button class="btn ghost block" id="avClr">Bild entfernen (nur Initialen)</button>' : ''}</div></div>
   <h2>Meine Daten</h2><form id="mf" class="card"><div class="field"><label for="mn">Name</label><input id="mn" name="display_name" required value="${esc(me.display_name)}"></div>
-    <div class="field"><label for="mp">Telefon (für Notfälle, sehen alle im Stall)</label><input id="mp" name="phone" type="tel" value="${esc(me.phone || '')}"></div><button class="btn">Speichern</button></form>
+    <div class="field"><label for="mp">Telefon (für Notfälle, sehen alle im Stall)</label><input id="mp" name="phone" type="tel" value="${esc(me.phone || '')}"></div>
+    <div class="field"><label for="mb">Geburtstag</label><input id="mb" name="birthday" type="date" value="${esc(me.birthday || '')}"><div class="hint">Die anderen sehen nur Tag und Monat und bekommen an deinem Geburtstag eine Erinnerung.</div></div><button class="btn">Speichern</button></form>
   <h2>Im Handy-Kalender anzeigen</h2><div class="card"><p style="margin-top:0">Termine, deine Dienste, deine Aufgaben und Abwesenheiten erscheinen automatisch in deinem Kalender und bleiben aktuell.</p>
     <a class="btn block" href="${esc(webcal)}">iPhone: Kalender abonnieren</a>
     <button class="btn light block" id="calCopy" style="margin-top:8px">Link kopieren (Google / Android)</button>
@@ -1207,7 +1315,7 @@ ROUTES.profil = async () => {
     if (old) sb.storage.from('avatare').remove([old]);
     toast('Profilbild gespeichert.');
   };
-  $('#mf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); await run(sb.from('profiles').update({ display_name: f.display_name.trim(), phone: f.phone.trim() || null }).eq('id', me.id)); await loadBase(); paintMe(); toast('Gespeichert.'); };
+  $('#mf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); await run(sb.from('profiles').update({ display_name: f.display_name.trim(), phone: f.phone.trim() || null, birthday: f.birthday || null }).eq('id', me.id)); await loadBase(); paintMe(); toast('Gespeichert.'); };
   $('#calCopy').onclick = async () => { try { await navigator.clipboard.writeText(https); toast('Link kopiert.'); } catch { sheet('Kalender-Link', `<textarea style="min-height:120px">${esc(https)}</textarea>`); } };
   $('#calNew').onclick = (e) => { e.preventDefault(); confirmSheet('Der alte Link funktioniert danach nicht mehr. Du musst den Kalender neu abonnieren.', 'Neuen Link erzeugen', async () => { await run(sb.rpc('renew_calendar_token')); rerender(); }); };
   $('#pwf').onsubmit = async (e) => { e.preventDefault(); const { error } = await sb.auth.updateUser({ password: formData(e.target).p }); if (error) return toast(error.message, true); e.target.reset(); toast('Passwort geändert.'); };
