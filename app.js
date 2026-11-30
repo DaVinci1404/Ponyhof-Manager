@@ -1300,7 +1300,7 @@ ROUTES.hof = async () => {
     <div class="sectionhead"><h2>Hof-To-dos</h2><a href="#" id="hofTask">Neu</a></div>
     <div class="card"><div class="list">${tasks.map(taskRow).join('') || '<p class="empty">Keine offenen Hof-Aufgaben.</p>'}</div></div>
     <h2>Verlauf</h2><div class="card"><div class="list">${log.slice(0, 30).map((x) => `<div class="row top"><span class="tag">${{ futter: 'Futter', mist: 'Mist', sonstiges: 'Sonstiges' }[x.kind]}</span><div class="grow"><b>${esc(x.title)}</b>${x.amount ? ` · ${esc(x.amount)}` : ''}<div class="small muted">${fmtDay(x.date)}${x.supplier ? ' · ' + esc(x.supplier) : ''}${x.cost ? ' · ' + (+x.cost).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' }) : ''}</div>${x.notes ? `<div class="small">${esc(x.notes)}</div>` : ''}</div>${isAdmin() || x.created_by === me.id ? `<button class="btn ghost sm" data-hdel="${x.id}" aria-label="Löschen">×</button>` : ''}</div>`).join('') || '<p class="empty">Noch leer.</p>'}</div></div>
-    ${isAdmin() ? '<button class="btn ghost block" data-add="sonstiges">Sonstiges eintragen (z. B. Reparatur)</button>' : ''}`;
+    <button class="btn ghost block" data-add="sonstiges">Sonstiges eintragen (z. B. Reparatur)</button>`;
   bindTasks(view);
   $('#rPrev')?.addEventListener('click', () => { rentMonth = iso(new Date(rm.getFullYear(), rm.getMonth() - 1, 1)).slice(0, 7); rerender(); });
   $('#rNext')?.addEventListener('click', () => { rentMonth = iso(new Date(rm.getFullYear(), rm.getMonth() + 1, 1)).slice(0, 7); rerender(); });
