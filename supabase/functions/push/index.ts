@@ -148,6 +148,36 @@ async function onEvent(type: string, r: Record<string, any>, actor: string | nul
     }
     return n;
   }
+  if (type === "care_change") {
+    const { data: h } = await db.from("horses").select("name, owner_id").eq("id", r.horse_id).maybeSingle();
+    if (!h) return 0;
+    let taker = "Jemand";
+    if (r.user_id) taker = await nameOf(r.user_id);
+    else if (r.contact_id) {
+      const { data: c } = await db.from("horse_contacts").select("name").eq("id", r.contact_id).maybeSingle();
+      taker = c?.name ?? taker;
+    }
+    const when = `${deDate(r.date)} ${r.daytime}`;
+    let n = 0;
+    if (r.user_id && r.user_id !== actor) n += await send([r.user_id], { title: "Tausch eingetragen", body: `Du kümmerst dich ${when} um ${h.name}.${r.notes ? " " + short(r.notes, 80) : ""}`, url: "#start", tag: `care-${r.horse_id}-${r.date}-${r.daytime}` });
+    if (h.owner_id && h.owner_id !== actor && h.owner_id !== r.user_id) n += await send([h.owner_id], { title: `${h.name}: Tausch`, body: `${taker} kümmert sich ${when} um ${h.name}.`, url: "#start", tag: `care-${r.horse_id}-${r.date}-${r.daytime}` });
+    return n;
+  }
+  if (type === "defect") {
+    const who = await nameOf(r.reported_by);
+    const urgent = r.urgency === "sofort";
+    const to = urgent ? others(r.reported_by) : members.filter((m) => m.role === "admin" && m.id !== r.reported_by).map((m) => m.id);
+    return send(to, {
+      title: urgent ? `Achtung: ${r.title}` : `Defekt gemeldet: ${r.title}`,
+      body: `${r.location}${r.description ? " · " + short(r.description, 90) : ""} (gemeldet von ${who})`,
+      url: "#defekte", tag: `defect-${r.id}`,
+    });
+  }
+  if (type === "defect_fixed") {
+    if (!r.reported_by || r.reported_by === actor) return 0;
+    const who = await nameOf(r.handled_by ?? actor);
+    return send([r.reported_by], { title: "Repariert", body: `${r.title} ist erledigt (${who}). Danke!`, url: "#defekte", tag: `defect-${r.id}` });
+  }
   if (type === "event_join") {
     const { data: e } = await db.from("events").select("title, created_by").eq("id", r.event_id).maybeSingle();
     if (!e || e.created_by === r.user_id) return 0;

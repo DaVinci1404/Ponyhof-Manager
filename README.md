@@ -13,7 +13,8 @@ Stallverwaltung für unsere Selbstversorger-Gemeinschaft, als App für den Handy
 - **Pferde**: Foto, Steckbrief mit Geburtstag, Tagesstatus (Weide, Decke …), „Das solltest du wissen“, Heu und Kraftfutter,
   Gesundheitspass mit Erinnerungen, Trainingsplan, Trainingstagebuch mit Wochenziel und Serie.
 - **Stalltage & Vertretung** je Pferd: wer an welchem Tag da ist (auch Pflegebeteiligung von außen), Vertretungen mit Telefon;
-  Startseite zeigt „Heute im Stall“ und markiert Abwesende.
+  einmaliger Tausch für einzelne Tage; Startseite zeigt „Heute im Stall“ und markiert Abwesende.
+- **Defekt melden**: was, wo, wie dringend, mit Foto; „Gefährlich, sofort“ warnt alle per Push und auf der Startseite.
 - **Profil**: Name, Geburtstag, Pferdefoto oder eigenes Bild als Profilbild, Lieblingsfarbe.
 - **Feier-Animationen** beim Abhaken von Aufgaben (Feuerwerk, Raketen, Hufeisen- und Karotten-Regen).
 - **Hof**: Stallmiete abhaken, Futterbestellungen, Mistabholung, Hof-To-dos.
@@ -30,6 +31,8 @@ Stallverwaltung für unsere Selbstversorger-Gemeinschaft, als App für den Handy
 | 14 Tage, 1 Tag vorher und am Tag | Gesundheitspass (Impfung, Wurmkur …) an Besitzerin |
 | Am Geburtstag, 8 Uhr | Geburtstag von Pferden und Mitgliedern an alle |
 | Beim Eintragen einer Abwesenheit | Vertretungen aus der App |
+| Bei Tausch | Wer übernimmt und Besitzerin |
+| Bei Defekt-Meldung | Admins, bei „sofort“ alle; nach Reparatur die meldende Person |
 
 ## Technik
 
