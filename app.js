@@ -388,14 +388,18 @@ ROUTES.dienste = async () => {
   // Wer einen Dienst übernommen hat, hat für diesen Dienst automatisch abgestimmt
   const answered = (p, s) => votes.some((v) => v.user_id === p.id && v.slot_id === s.id && v.date === s.date) || asg.some((a) => a.user_id === p.id && a.slot_id === s.id && a.date === s.date);
   const responded = people.filter((p) => slots.some((s) => answered(p, s)));
-  const myOpen = slots.filter((s) => !answered(me, s)).length;
+  // Deine Antwort fehlt nur bei Diensten, die noch frei sind und an denen du nicht abwesend bist
+  const isTaken = (s) => asg.some((a) => a.slot_id === s.id && a.date === s.date);
+  const iAmAway = (s) => abs.some((x) => x.user_id === me.id && x.start_date <= s.date && x.end_date >= s.date);
+  const openSlots = slots.filter((s) => !isTaken(s));
+  const myOpen = openSlots.filter((s) => !answered(me, s) && !iAmAway(s)).length;
   const taken = slots.filter((s) => asg.some((a) => a.slot_id === s.id && a.date === s.date)).length;
   const tabs = [0, 1, 2, 3].map((i) => { const f = addDays(nextFriday(), 7 * i); const d = parse(f); return `<button class="chip ${i === dutyWeek ? 'on' : ''}" data-w="${i}">${i === 0 ? 'Dieses' : i === 1 ? 'Nächstes' : `${d.getDate()}.${d.getMonth() + 1}.`}${i < 2 ? ' WE' : ''}</button>`; }).join('');
   const counts = Object.fromEntries(people.map((p) => [p.id, 0]));
   history.forEach((h) => { if (h.user_id in counts) counts[h.user_id]++; });
 
   view.innerHTML = `<div class="chips" style="margin-top:14px">${tabs}</div>
-  <p class="small muted"><b style="color:var(--text)">${taken} von ${slots.length} Diensten vergeben</b> · ${responded.length} von ${people.length} haben sich gemeldet${!myOpen ? '' : myOpen === slots.length ? '. <b style="color:var(--warn)">Du fehlst noch.</b>' : `. <b style="color:var(--warn)">Bei ${myOpen} ${myOpen === 1 ? 'Dienst fehlt' : 'Diensten fehlt'} noch deine Antwort.</b>`}</p>
+  <p class="small muted"><b style="color:var(--text)">${taken} von ${slots.length} Diensten vergeben</b> · ${responded.length} von ${people.length} haben sich gemeldet${!openSlots.length ? '. <b style="color:var(--ok)">Alle Dienste sind vergeben.</b>' : !myOpen ? '' : `. <b style="color:var(--warn)">Bei ${myOpen === 1 ? 'einem freien Dienst' : `${myOpen} freien Diensten`} fehlt noch deine Antwort.</b>`}</p>
   ${slots.map((s) => {
     const a = asg.find((x) => x.slot_id === s.id && x.date === s.date);
     const v = votes.filter((x) => x.slot_id === s.id && x.date === s.date);

@@ -252,10 +252,13 @@ async function reminders(force: boolean) {
   if (now.weekday === 3 && slotDates.length) {
     const { data: votes } = await db.from("duty_votes").select("user_id, slot_id, date").in("date", weekendDates);
     const { data: taken } = await db.from("duty_assignments").select("user_id, slot_id, date").in("date", weekendDates);
-    // Wer einen Dienst übernommen hat, gilt für diesen Dienst als abgestimmt
-    const done = [...(votes ?? []), ...(taken ?? [])];
+    const { data: away } = await db.from("absences").select("user_id, start_date, end_date").lte("start_date", weekendDates.at(-1)).gte("end_date", weekendDates[0]);
+    // Nur noch freie Dienste zählen; wer an dem Tag abwesend ist, wird dafür nicht gefragt
+    const free = slotDates.filter((s) => !(taken ?? []).some((a) => a.slot_id === s.id && a.date === s.date));
     const missing = members.filter((m) =>
-      slotDates.some((s) => !done.some((v) => v.user_id === m.id && v.slot_id === s.id && v.date === s.date))
+      free.some((s) =>
+        !(votes ?? []).some((v) => v.user_id === m.id && v.slot_id === s.id && v.date === s.date) &&
+        !(away ?? []).some((x) => x.user_id === m.id && x.start_date <= s.date && x.end_date >= s.date))
     ).map((m) => m.id);
     out.vote = await send(missing, {
       title: "Dienste fürs Wochenende",
