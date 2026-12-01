@@ -98,9 +98,11 @@ function avatarUrl(p) {
   if (!p) return null;
   if (p.avatar_path) return S.avatarUrls[p.avatar_path] || null;
   const h = p.avatar_horse_id && horse(p.avatar_horse_id);
-  return h?.photo_path ? S.photoUrls[h.photo_path] || null : null;
+  return h ? horseThumb(h) : null;
 }
-const avatarInner = (id) => { const u = avatarUrl(person(id)); return u ? `<img src="${esc(u)}" alt="">` : esc(initials(pname(id))); };
+// Kleines Vorschaubild (für Profilbilder und Kacheln), sonst das große Foto
+const horseThumb = (h) => (h.thumb_path && S.photoUrls[h.thumb_path]) || (h.photo_path && S.photoUrls[h.photo_path]) || null;
+const avatarInner = (id) => { const u = avatarUrl(person(id)); return u ? `<img src="${esc(u)}" alt="" decoding="async">` : esc(initials(pname(id))); };
 const avatarStyle = (id) => { const p = person(id); return p?.color && !avatarUrl(p) ? `background:${p.color};color:#fff` : ''; };
 const avatar = (id, sm) => `<span class="avatar${sm ? ' sm' : ''}" aria-hidden="true" style="${avatarStyle(id)}">${avatarInner(id)}</span>`;
 function paintMe() { const b = $('#meBtn'); b.innerHTML = avatarInner(me.id); b.style.cssText = avatarStyle(me.id); }
@@ -116,19 +118,36 @@ async function loadBase() {
   ]);
   S.people = people; S.horses = horses; S.slots = slots;
   me = people.find((p) => p.id === me.id) || me;
-  await loadPhotos();
+  // Bilder nicht abwarten: gemerkte Links sofort nutzen, fehlende im Hintergrund holen
+  const pending = loadPhotos();
+  if (pending) pending.then((changed) => { if (changed) { if (me) paintMe(); rerender(); } });
 }
-async function loadPhotos() {
-  const paths = S.horses.map((h) => h.photo_path).filter((p) => p && !S.photoUrls[p]);
-  const avs = S.people.map((p) => p.avatar_path).filter((p) => p && !S.avatarUrls[p]);
-  const [a, b] = await Promise.all([
-    paths.length ? sb.storage.from('pferde').createSignedUrls(paths, 60 * 60 * 6) : { data: [] },
-    avs.length ? sb.storage.from('avatare').createSignedUrls(avs, 60 * 60 * 6) : { data: [] },
-  ]);
-  (a.data || []).forEach((d) => { if (d.signedUrl) S.photoUrls[d.path] = d.signedUrl; });
-  (b.data || []).forEach((d) => { if (d.signedUrl) S.avatarUrls[d.path] = d.signedUrl; });
+// Bild-Links 7 Tage gültig und gemerkt: gleicher Link = Handy nimmt das Bild aus dem eigenen Speicher
+const URLKEY = 'ponyhof.bildlinks';
+let urlCache = {};
+try { urlCache = JSON.parse(localStorage.getItem(URLKEY) || '{}'); } catch { urlCache = {}; }
+function loadPhotos() {
+  loadPhotos.tried ??= new Set();
+  const now = Date.now();
+  const want = [['pferde', S.horses.flatMap((h) => [h.photo_path, h.thumb_path]).filter(Boolean), S.photoUrls], ['avatare', S.people.map((p) => p.avatar_path).filter(Boolean), S.avatarUrls]];
+  const missing = [];
+  for (const [bucket, paths, target] of want) {
+    const need = [];
+    for (const p of paths) { const k = bucket + '/' + p, c = urlCache[k]; if (c && c.exp > now + 864e5) target[p] = c.url; else if (!loadPhotos.tried.has(k)) { loadPhotos.tried.add(k); need.push(p); } }
+    if (need.length) missing.push([bucket, need, target]);
+  }
+  if (!missing.length) return null;
+  return Promise.all(missing.map(async ([bucket, need, target]) => {
+    const { data } = await sb.storage.from(bucket).createSignedUrls(need, 7 * 24 * 3600);
+    (data || []).forEach((d) => { if (d.signedUrl) { target[d.path] = d.signedUrl; urlCache[bucket + '/' + d.path] = { url: d.signedUrl, exp: now + 7 * 864e5 }; } });
+  })).then(() => {
+    for (const k in urlCache) if (urlCache[k].exp < now) delete urlCache[k];
+    try { localStorage.setItem(URLKEY, JSON.stringify(urlCache)); } catch { /* egal */ }
+    return true;
+  }).catch(() => false);
 }
-const horsePic = (h) => (h.photo_path && S.photoUrls[h.photo_path] ? `<img src="${esc(S.photoUrls[h.photo_path])}" alt="${esc(h.name)}">` : esc(h.name[0]));
+const horsePic = (h) => (h.photo_path && S.photoUrls[h.photo_path] ? `<img src="${esc(S.photoUrls[h.photo_path])}" alt="${esc(h.name)}" decoding="async">` : esc(h.name[0]));
+const horseTilePic = (h) => { const u = horseThumb(h); return u ? `<img src="${esc(u)}" alt="${esc(h.name)}" loading="lazy" decoding="async">` : esc(h.name[0]); };
 
 /* ---------- Anmeldung ---------- */
 function showLogin(msg) {
@@ -308,7 +327,7 @@ ROUTES.start = async () => {
   bindTasks(view);
   bindPushBox(view);
 };
-const horseTile = (h) => `<a class="horse" href="#pferd/${h.id}"><div class="pic">${horsePic(h)}</div><div class="t"><b>${esc(h.name)}</b><span class="small muted">${esc(ownerName(h))}</span>${h.status_tags?.length ? `<div class="tiny" style="color:var(--green);margin-top:2px">${esc(h.status_tags.slice(0, 2).join(' · '))}</div>` : ''}${birthdayInfo(h)?.isToday ? '<div class="tiny" style="color:var(--warn)">hat heute Geburtstag!</div>' : ''}</div></a>`;
+const horseTile = (h) => `<a class="horse" href="#pferd/${h.id}"><div class="pic">${horseTilePic(h)}</div><div class="t"><b>${esc(h.name)}</b><span class="small muted">${esc(ownerName(h))}</span>${h.status_tags?.length ? `<div class="tiny" style="color:var(--green);margin-top:2px">${esc(h.status_tags.slice(0, 2).join(' · '))}</div>` : ''}${birthdayInfo(h)?.isToday ? '<div class="tiny" style="color:var(--warn)">hat heute Geburtstag!</div>' : ''}</div></a>`;
 
 function helpCard(r) {
   const h = horse(r.horse_id);
@@ -366,19 +385,24 @@ ROUTES.dienste = async () => {
     run(sb.from('duty_assignments').select('user_id').gte('date', since).lte('date', today())),
   ]);
   const people = active();
-  const voted = people.filter((p) => slots.every((s) => votes.some((v) => v.user_id === p.id && v.slot_id === s.id && v.date === s.date)));
+  // Wer einen Dienst übernommen hat, hat für diesen Dienst automatisch abgestimmt
+  const answered = (p, s) => votes.some((v) => v.user_id === p.id && v.slot_id === s.id && v.date === s.date) || asg.some((a) => a.user_id === p.id && a.slot_id === s.id && a.date === s.date);
+  const responded = people.filter((p) => slots.some((s) => answered(p, s)));
+  const myOpen = slots.filter((s) => !answered(me, s)).length;
+  const taken = slots.filter((s) => asg.some((a) => a.slot_id === s.id && a.date === s.date)).length;
   const tabs = [0, 1, 2, 3].map((i) => { const f = addDays(nextFriday(), 7 * i); const d = parse(f); return `<button class="chip ${i === dutyWeek ? 'on' : ''}" data-w="${i}">${i === 0 ? 'Dieses' : i === 1 ? 'Nächstes' : `${d.getDate()}.${d.getMonth() + 1}.`}${i < 2 ? ' WE' : ''}</button>`; }).join('');
   const counts = Object.fromEntries(people.map((p) => [p.id, 0]));
   history.forEach((h) => { if (h.user_id in counts) counts[h.user_id]++; });
 
   view.innerHTML = `<div class="chips" style="margin-top:14px">${tabs}</div>
-  <p class="small muted">${voted.length} von ${people.length} haben abgestimmt${voted.some((p) => p.id === me.id) ? '' : '. <b style="color:var(--warn)">Du fehlst noch.</b>'}</p>
+  <p class="small muted"><b style="color:var(--text)">${taken} von ${slots.length} Diensten vergeben</b> · ${responded.length} von ${people.length} haben sich gemeldet${!myOpen ? '' : myOpen === slots.length ? '. <b style="color:var(--warn)">Du fehlst noch.</b>' : `. <b style="color:var(--warn)">Bei ${myOpen} ${myOpen === 1 ? 'Dienst fehlt' : 'Diensten fehlt'} noch deine Antwort.</b>`}</p>
   ${slots.map((s) => {
     const a = asg.find((x) => x.slot_id === s.id && x.date === s.date);
     const v = votes.filter((x) => x.slot_id === s.id && x.date === s.date);
-    const myV = v.find((x) => x.user_id === me.id)?.answer;
+    const myV = v.find((x) => x.user_id === me.id)?.answer || (a && a.user_id === me.id ? 'ja' : undefined);
     const absent = abs.filter((x) => x.start_date <= s.date && x.end_date >= s.date).map((x) => x.user_id);
-    const by = (ans) => people.filter((p) => (ans === 'keine' ? !v.some((x) => x.user_id === p.id) : v.some((x) => x.user_id === p.id && x.answer === ans)));
+    const ansOf = (p) => v.find((x) => x.user_id === p.id)?.answer || (a && a.user_id === p.id ? 'ja' : 'keine');
+    const by = (ans) => people.filter((p) => ansOf(p) === ans);
     return `<div class="card slot"><div class="row spread"><h3>${esc(s.label)}</h3><span class="small muted">${fmtDay(s.date)} · ${String(s.start_time).slice(0, 5)}</span></div>
       <div class="who">${a ? `${avatar(a.user_id)}<div class="grow"><b>${esc(pname(a.user_id))}</b><div class="tiny muted">macht den Dienst</div></div>${a.user_id === me.id || isAdmin() ? `<button class="btn ghost sm" data-unassign="${s.id}|${s.date}">${a.user_id === me.id ? 'Abgeben' : 'Entfernen'}</button>` : ''}`
         : `<span class="tag warn">Noch frei</span><span class="grow"></span><button class="btn sm" data-take="${s.id}|${s.date}">Ich übernehme</button>`}</div>
@@ -398,7 +422,12 @@ ROUTES.dienste = async () => {
     await run(sb.from('duty_votes').upsert({ slot_id, date, user_id: me.id, answer: b.dataset.a, updated_at: new Date().toISOString() }));
     rerender();
   })));
-  $$('[data-take]').forEach((b) => (b.onclick = async () => { const [slot_id, date] = b.dataset.take.split('|'); await run(sb.from('duty_assignments').insert({ slot_id, date, user_id: me.id })); toast('Eingetragen. Danke!'); rerender(); }));
+  $$('[data-take]').forEach((b) => (b.onclick = async () => {
+    const [slot_id, date] = b.dataset.take.split('|');
+    await run(sb.from('duty_assignments').insert({ slot_id, date, user_id: me.id }));
+    await sb.from('duty_votes').upsert({ slot_id, date, user_id: me.id, answer: 'ja', updated_at: new Date().toISOString() });
+    toast('Eingetragen. Danke!'); rerender();
+  }));
   $$('[data-unassign]').forEach((b) => (b.onclick = async () => { const [slot_id, date] = b.dataset.unassign.split('|'); await run(sb.from('duty_assignments').delete().eq('slot_id', slot_id).eq('date', date)); rerender(); }));
   $$('[data-assign]').forEach((s) => (s.onchange = async () => {
     if (!s.value) return;
@@ -1116,11 +1145,16 @@ async function uploadPhoto(h, file) {
   c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
-  const path = `${h.id}/foto-${Date.now()}.jpg`;
-  await run(sb.storage.from('pferde').upload(path, blob, { contentType: 'image/jpeg' }));
-  const old = h.photo_path;
-  await run(sb.from('horses').update({ photo_path: path }).eq('id', h.id));
-  if (old) sb.storage.from('pferde').remove([old]);
+  const ts = Math.min(1, 400 / Math.max(img.width, img.height)), t = document.createElement('canvas');
+  t.width = Math.round(img.width * ts); t.height = Math.round(img.height * ts);
+  t.getContext('2d').drawImage(img, 0, 0, t.width, t.height);
+  const thumb = await new Promise((r) => t.toBlob(r, 'image/jpeg', 0.8));
+  const stamp = Date.now(), path = `${h.id}/foto-${stamp}.jpg`, tpath = `${h.id}/vorschau-foto-${stamp}.jpg`;
+  await run(sb.storage.from('pferde').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '2592000' }));
+  await run(sb.storage.from('pferde').upload(tpath, thumb, { contentType: 'image/jpeg', cacheControl: '2592000' }));
+  const old = [h.photo_path, h.thumb_path].filter(Boolean);
+  await run(sb.from('horses').update({ photo_path: path, thumb_path: tpath }).eq('id', h.id));
+  if (old.length) sb.storage.from('pferde').remove(old);
   await loadBase(); toast('Foto gespeichert.'); rerender();
 }
 function horseForm(h) {
@@ -1425,7 +1459,7 @@ ROUTES.profil = async () => {
     c.getContext('2d').drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 400, 400);
     const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
     const path = `${me.id}/bild-${Date.now()}.jpg`;
-    await run(sb.storage.from('avatare').upload(path, blob, { contentType: 'image/jpeg' }));
+    await run(sb.storage.from('avatare').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '2592000' }));
     const old = me.avatar_path;
     await setMe({ avatar_path: path, avatar_horse_id: null });
     if (old) sb.storage.from('avatare').remove([old]);

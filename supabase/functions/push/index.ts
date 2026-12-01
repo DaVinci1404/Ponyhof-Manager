@@ -251,8 +251,11 @@ async function reminders(force: boolean) {
   // Mittwoch (2 Tage vor Freitag): Abstimmung
   if (now.weekday === 3 && slotDates.length) {
     const { data: votes } = await db.from("duty_votes").select("user_id, slot_id, date").in("date", weekendDates);
+    const { data: taken } = await db.from("duty_assignments").select("user_id, slot_id, date").in("date", weekendDates);
+    // Wer einen Dienst übernommen hat, gilt für diesen Dienst als abgestimmt
+    const done = [...(votes ?? []), ...(taken ?? [])];
     const missing = members.filter((m) =>
-      slotDates.some((s) => !(votes ?? []).some((v) => v.user_id === m.id && v.slot_id === s.id && v.date === s.date))
+      slotDates.some((s) => !done.some((v) => v.user_id === m.id && v.slot_id === s.id && v.date === s.date))
     ).map((m) => m.id);
     out.vote = await send(missing, {
       title: "Dienste fürs Wochenende",
