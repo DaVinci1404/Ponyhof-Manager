@@ -33,8 +33,8 @@ function fold(line: string) {
 Deno.serve(async (req) => {
   const token = new URL(req.url).searchParams.get("token") ?? "";
   if (!/^[0-9a-f-]{36}$/i.test(token)) return new Response("not found", { status: 404 });
-  const { data: me } = await db.from("profiles").select("id, display_name, active").eq("calendar_token", token).maybeSingle();
-  if (!me || !me.active) return new Response("not found", { status: 404 });
+  const { data: me } = await db.from("profiles").select("id, display_name, active, role").eq("calendar_token", token).maybeSingle();
+  if (!me || !me.active || me.role === "guest") return new Response("not found", { status: 404 });
 
   const since = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
   const [events, duties, tasks, absences, people, horses, parts] = await Promise.all([

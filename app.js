@@ -3,7 +3,7 @@
 {
 const CFG = window.PONYHOF;
 const sb = supabase.createClient(CFG.url, CFG.anonKey, { auth: { persistSession: true, autoRefreshToken: true } });
-const PROFILE_COLS = 'id, display_name, role, active, phone, email, must_change_password, created_at, color, avatar_path, avatar_horse_id, birthday';
+const PROFILE_COLS = 'id, display_name, role, active, phone, email, must_change_password, created_at, color, avatar_path, avatar_horse_id, birthday, guest_horse_id';
 
 /* ---------- Hilfsfunktionen ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -92,7 +92,11 @@ function personBirthday(p) {
   return { isToday: next === t, inDays: daysBetween(t, next), label: `${parse(next).getDate()}. ${MON[parse(next).getMonth()]}` };
 }
 const isAdmin = () => me?.role === 'admin';
-const active = () => S.people.filter((p) => p.active);
+// Mitglieder ohne Gäste; Gäste getrennt
+const active = () => S.people.filter((p) => p.active && p.role !== 'guest');
+const isGuest = () => me?.role === 'guest';
+const guestsOf = (hid) => S.people.filter((p) => p.role === 'guest' && p.guest_horse_id === hid);
+async function openHorseChat(hid) { const id = await run(sb.rpc('open_horse_chat', { h: hid })); chatConvs = []; location.hash = '#chat/' + id; }
 const COLORS_P = ['#344b3b', '#80634c', '#b5462f', '#c08a2b', '#3f7d4e', '#2f6f8f', '#6a4c93', '#c2577a', '#4f6d7a', '#8a8f2e'];
 function avatarUrl(p) {
   if (!p) return null;
@@ -201,6 +205,13 @@ async function start() {
   $('#meBtn').onclick = () => (location.hash = '#profil');
   await loadBase();
   paintMe();
+  if (isGuest()) {
+    document.body.classList.add('guest');
+    $$('#tabs a[data-t="dienste"], #tabs a[data-t="aufgaben"]').forEach((a) => (a.hidden = true));
+    const m = $('#tabs a[data-t="mehr"]');
+    m.href = '#pferde';
+    m.lastChild.textContent = 'Pferde';
+  }
   if (!started) { started = true; listenRealtime(); window.addEventListener('hashchange', route); }
   route();
   refreshChatBadge();
@@ -216,7 +227,8 @@ const ROUTES = {};
 let current = '';
 async function route() {
   const [name, arg] = (location.hash.slice(1) || 'start').split('/');
-  const r = ROUTES[name] ? name : 'start';
+  let r = ROUTES[name] ? name : 'start';
+  if (isGuest() && !['start', 'pferde', 'pferd', 'chat', 'profil'].includes(r)) { r = 'start'; if (location.hash && location.hash !== '#start') { location.hash = '#start'; return; } }
   const next = r + (arg ? '/' + arg : '');
   if (next !== current) $$('.sheet-bg').forEach((x) => x.remove());
   current = next;
@@ -229,6 +241,7 @@ function head(title, sub) { $('#hTitle').textContent = title; $('#hSub').textCon
 
 /* ---------- Start ---------- */
 ROUTES.start = async () => {
+  if (isGuest()) return guestStart();
   const t = today();
   const hour = new Date().getHours();
   head(`${hour < 11 ? 'Guten Morgen' : hour < 18 ? 'Hallo' : 'Guten Abend'}, ${me.display_name}`, `${WD[isoWd(t)]}, ${parse(t).getDate()}. ${MON[parse(t).getMonth()]}`);
@@ -368,6 +381,36 @@ function helpSheet() {
       close(); toast('Gesendet. Alle wurden benachrichtigt.'); rerender();
     };
   });
+}
+
+/* ---------- Startseite für Gäste ---------- */
+async function guestStart() {
+  const h = horse(me.guest_horse_id), t = today();
+  head(`Hallo, ${me.display_name}`, h ? `Gast bei ${h.name}` : 'Gastzugang');
+  if (!h) { view.innerHTML = '<div class="card" style="margin-top:14px">Dein Gastzugang ist gerade keinem Pferd zugeordnet. Bitte melde dich bei der Besitzerin.</div>'; return; }
+  const [help, contacts, plan, changes] = await Promise.all([
+    run(sb.from('help_requests').select('*').gte('date', t).neq('status', 'zurückgezogen').order('date').order('created_at')),
+    run(sb.from('horse_contacts').select('*').eq('horse_id', h.id)),
+    run(sb.from('horse_care').select('*').eq('horse_id', h.id).eq('weekday', isoWd(t))),
+    run(sb.from('horse_care_changes').select('*').eq('horse_id', h.id).eq('date', t)),
+  ]);
+  const care = [...plan.filter((k) => !changes.some((c) => c.daytime === k.daytime)), ...changes.map((c) => ({ ...c, swapped: true }))]
+    .sort((a, b) => DAYTIMES.indexOf(a.daytime) - DAYTIMES.indexOf(b.daytime));
+  const owner = h.owner_id ? pname(h.owner_id) : h.owner_name || 'Besitzerin';
+  view.innerHTML = `${pushState()}
+  ${help.length ? `<h2>Hilfe gesucht</h2>${help.map(helpCard).join('')}` : ''}
+  <h2>Heute bei ${esc(h.name)}</h2>
+  <div class="card"><div>${statusLine(h) || '<span class="muted small">Kein Status gesetzt.</span>'}</div>
+    ${h.status_at ? `<div class="tiny muted" style="margin-top:4px">${esc(pname(h.status_by))}, ${dayOfTs(h.status_at) === t ? 'heute ' + fmtTime(h.status_at) : fmtDay(dayOfTs(h.status_at))}</div>` : ''}
+    <div style="margin-top:10px">${care.length ? care.map((k) => `<div class="row" style="margin-top:4px"><span class="small muted" style="width:5em">${k.daytime}</span><b class="grow">${esc(careWho(k, contacts).name)}</b>${k.swapped ? '<span class="tag ok">getauscht</span>' : ''}</div>`).join('') : '<span class="small muted">Für heute ist niemand fest eingeplant.</span>'}</div>
+    <div class="row wrap" style="margin-top:12px"><button class="btn light sm" id="gStatus">Status ändern</button><button class="btn light sm" id="gTrain">Heute trainiert</button></div></div>
+  <div class="horses" style="margin-top:14px">${horseTile(h)}</div>
+  <button class="btn block" id="gChat" style="margin-top:14px">Nachricht an ${esc(owner)}</button>
+  <p class="hint">Unter „Pferde“ findest du für den Notfall Fütterung und Kontakte aller Pferde.</p>`;
+  bindHelp(view); bindPushBox(view);
+  $('#gStatus').onclick = () => statusForm(h);
+  $('#gTrain').onclick = () => trainingForm(h, 'log');
+  $('#gChat').onclick = () => openHorseChat(h.id);
 }
 
 /* ---------- Dienste ---------- */
@@ -642,7 +685,7 @@ async function loadConvs() {
     const msgs = last.filter((m) => m.conversation_id === c.id);
     const read = reads.find((x) => x.conversation_id === c.id)?.last_read_at || '1970-01-01';
     const other = c.kind === 'direct' ? members.find((m) => m.conversation_id === c.id && m.user_id !== me.id)?.user_id : null;
-    return { ...c, other, title: c.kind === 'group' ? c.title || 'Stallchat' : pname(other), last: msgs[0], unread: msgs.filter((m) => m.created_at > read && m.sender_id !== me.id).length };
+    return { ...c, other, title: c.kind === 'group' ? c.title || 'Stallchat' : c.kind === 'horse' ? `Team ${horse(c.horse_id)?.name || ''}: ${members.filter((m) => m.conversation_id === c.id && m.user_id !== me.id).map((m) => pname(m.user_id)).join(', ')}` : pname(other), last: msgs[0], unread: msgs.filter((m) => m.created_at > read && m.sender_id !== me.id).length };
   }).sort((a, b) => (a.kind === 'group' ? -1 : b.kind === 'group' ? 1 : (b.last?.created_at || '').localeCompare(a.last?.created_at || '')));
   return chatConvs;
 }
@@ -659,17 +702,20 @@ ROUTES.chat = async (cid) => {
   head('Chat', 'Gruppe und Einzelchats');
   await loadConvs();
   view.innerHTML = `<div class="card" style="margin-top:14px"><div class="list">${chatConvs.map((c) => `<a href="#chat/${c.id}" class="row" style="text-decoration:none;color:inherit">
-      ${c.kind === 'group' ? '<span class="avatar" style="background:var(--green);color:#fff">#</span>' : avatar(c.other)}
+      ${c.kind === 'group' ? '<span class="avatar" style="background:var(--green);color:#fff">#</span>' : c.kind === 'horse' ? `<span class="avatar" aria-hidden="true">${horse(c.horse_id) ? horseTilePic(horse(c.horse_id)) : 'P'}</span>` : avatar(c.other)}
       <div class="grow"><div class="row spread"><b>${esc(c.title)}</b><span class="tiny muted">${c.last ? (dayOfTs(c.last.created_at) === today() ? fmtTime(c.last.created_at) : fmtDay(dayOfTs(c.last.created_at))) : ''}</span></div>
       <div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${c.last ? esc((c.last.sender_id === me.id ? 'Du: ' : c.kind === 'group' ? pname(c.last.sender_id) + ': ' : '') + c.last.content) : 'Noch keine Nachrichten'}</div></div>
       ${c.unread ? `<span class="tag warn">${c.unread}</span>` : ''}</a>`).join('')}</div></div>
-    <h2>Nachricht an …</h2><div class="card"><div class="list">${active().filter((p) => p.id !== me.id).map((p) => `<button class="row" data-dm="${p.id}" style="width:100%;background:none;border:0;text-align:left;cursor:pointer">${avatar(p.id)}<span class="grow">${esc(p.display_name)}</span></button>`).join('') || '<p class="empty">Noch keine weiteren Mitglieder.</p>'}</div></div>`;
+    ${isGuest() ? `<button class="btn block" id="gTeam" style="margin-top:4px">Nachricht an das Team von ${esc(horse(me.guest_horse_id)?.name || '')}</button>` : `${S.horses.some((h) => guestsOf(h.id).some((g) => g.active)) ? `<h2>Pferde-Teams</h2><div class="card"><div class="list">${S.horses.filter((h) => guestsOf(h.id).some((g) => g.active)).map((h) => `<button class="row" data-hteam="${h.id}" style="width:100%;background:none;border:0;text-align:left;cursor:pointer"><span class="avatar" aria-hidden="true">${horseTilePic(h)}</span><span class="grow"><b>${esc(h.name)}</b><div class="small muted">${esc(guestsOf(h.id).filter((g) => g.active).map((g) => g.display_name).join(', '))}${h.owner_id ? ' + ' + esc(pname(h.owner_id)) : ''}</div></span></button>`).join('')}</div></div>` : ''}
+    <h2>Nachricht an …</h2><div class="card"><div class="list">${active().filter((p) => p.id !== me.id).map((p) => `<button class="row" data-dm="${p.id}" style="width:100%;background:none;border:0;text-align:left;cursor:pointer">${avatar(p.id)}<span class="grow">${esc(p.display_name)}</span></button>`).join('') || '<p class="empty">Noch keine weiteren Mitglieder.</p>'}</div></div>`}`;
+  $('#gTeam')?.addEventListener('click', () => openHorseChat(me.guest_horse_id));
+  $$('[data-hteam]').forEach((b) => (b.onclick = () => openHorseChat(b.dataset.hteam)));
   $$('[data-dm]').forEach((b) => (b.onclick = async () => { const id = await run(sb.rpc('open_direct_chat', { other: b.dataset.dm })); location.hash = '#chat/' + id; }));
 };
 async function chatView(cid) {
   if (!chatConvs.length) await loadConvs();
   const c = chatConvs.find((x) => x.id === cid);
-  head(c ? c.title : 'Chat', c?.kind === 'group' ? `${active().length} Mitglieder` : 'Einzelchat');
+  head(c ? (c.kind === 'horse' ? `Team ${horse(c.horse_id)?.name || ''}` : c.title) : 'Chat', c?.kind === 'group' ? `${active().length} Mitglieder` : c?.kind === 'horse' ? c.title.split(': ').slice(1).join(': ') : 'Einzelchat');
   const msgs = (await run(sb.from('messages').select('*').eq('conversation_id', cid).order('created_at', { ascending: false }).limit(150))).reverse();
   view.innerHTML = `<div class="chatview"><a href="#chat" class="small" style="margin:12px 0 6px;display:inline-block">‹ Alle Chats</a><div class="msgs" id="msgs"></div>
     <form class="composer" id="cf"><textarea id="ct" rows="1" placeholder="Nachricht" aria-label="Nachricht" required></textarea><button class="btn" aria-label="Senden"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 20 21 12 3 4v6l12 2-12 2z"/></svg></button></form></div>`;
@@ -680,7 +726,7 @@ async function chatView(cid) {
     const d = dayOfTs(m.created_at);
     if (d !== lastDay) { box.insertAdjacentHTML('beforeend', `<div class="daysep">${fmtDay(d, 1)}</div>`); lastDay = d; }
     const mine = m.sender_id === me.id;
-    box.insertAdjacentHTML('beforeend', `<div class="msg ${mine ? 'me' : ''}" data-id="${m.id}">${!mine && c?.kind === 'group' ? `<span class="who">${esc(pname(m.sender_id))}</span>` : ''}${esc(m.content)}<time>${fmtTime(m.created_at)}</time></div>`);
+    box.insertAdjacentHTML('beforeend', `<div class="msg ${mine ? 'me' : ''}" data-id="${m.id}">${!mine && c?.kind !== 'direct' ? `<span class="who">${esc(pname(m.sender_id))}</span>` : ''}${esc(m.content)}<time>${fmtTime(m.created_at)}</time></div>`);
   };
   msgs.forEach(add);
   if (!msgs.length) box.innerHTML = '<p class="empty" style="text-align:center">Noch keine Nachrichten. Schreib die erste!</p>';
@@ -901,7 +947,12 @@ function ring(n, goal) {
 ROUTES.pferd = async (id) => {
   const h = horse(id);
   if (!h) { location.hash = '#pferde'; return; }
-  const canEdit = !!me; // alle Mitglieder dürfen bei jedem Pferd eintragen
+  const guest = isGuest(), mine = guest && me.guest_horse_id === h.id;
+  const canEdit = !guest; // alle Mitglieder dürfen bei jedem Pferd eintragen, Gäste nur Training und Status
+  const showPrivate = !guest || mine; // Status, Stalltage, Gesundheit, Training nur beim eigenen Pferd
+  const canLog = canEdit || mine;
+  const gs = guestsOf(h.id), activeGuests = gs.filter((g) => g.active);
+  const canManageGuests = !guest && (isAdmin() || h.owner_id === me.id);
   head(h.name, [h.kind, h.breed].filter(Boolean).join(' · '));
   const [plan, log, health, contacts, care, changes] = await Promise.all([
     run(sb.from('training_plan').select('*').eq('horse_id', id).order('weekday').order('created_at')),
@@ -931,9 +982,9 @@ ROUTES.pferd = async (id) => {
   <div class="hero">${horsePic(h)}</div>
   ${canEdit ? `<label class="btn ghost block" style="margin-top:10px" for="photo">Foto ${h.photo_path ? 'ändern' : 'hochladen'}</label><input type="file" id="photo" accept="image/*" hidden>` : ''}
 
-  <div class="card" style="margin-top:12px"><div class="row spread"><h3>Heute</h3><button class="btn light sm" id="stEdit">Status ändern</button></div>
+  ${showPrivate ? `<div class="card" style="margin-top:12px"><div class="row spread"><h3>Heute</h3><button class="btn light sm" id="stEdit">Status ändern</button></div>
     <div style="margin-top:8px">${statusLine(h) || '<span class="muted small">Kein Status gesetzt.</span>'}</div>
-    ${h.status_at ? `<div class="tiny muted" style="margin-top:6px">${esc(pname(h.status_by))}, ${dayOfTs(h.status_at) === today() ? 'heute ' + fmtTime(h.status_at) : fmtDay(dayOfTs(h.status_at))}</div>` : ''}</div>
+    ${h.status_at ? `<div class="tiny muted" style="margin-top:6px">${esc(pname(h.status_by))}, ${dayOfTs(h.status_at) === today() ? 'heute ' + fmtTime(h.status_at) : fmtDay(dayOfTs(h.status_at))}</div>` : ''}</div>` : '<div style="margin-top:12px"></div>'}
 
   <div class="card"><dl class="kv">
     <dt>Besitzer</dt><dd>${esc(owner ? owner.display_name : h.owner_name || '–')}${!owner && h.owner_name ? ' <span class="tag">noch ohne App</span>' : ''}${owner?.phone ? ` · <a href="tel:${esc(owner.phone)}">${esc(owner.phone)}</a>` : ''}</dd>
@@ -947,16 +998,21 @@ ROUTES.pferd = async (id) => {
   <div class="card">${know.length ? `<dl class="kv">${know.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v).replace(/\n/g, '<br>')}</dd>`).join('')}</dl>` : `<p class="empty">${canEdit ? 'Trag ein, was eine Vertretung wissen muss: Leckerli, Macken, Angstmacher, Tierarzt-Nummer.' : 'Noch nichts eingetragen.'}</p>`}
     ${canEdit ? '<button class="btn ghost sm" id="kEdit" style="margin-top:12px">Bearbeiten</button>' : ''}</div>
 
-  <div class="sectionhead"><h2>Stalltage</h2>${canEdit ? '<a href="#" id="careAdd">Eintragen</a>' : ''}</div>
+  ${showPrivate ? `<div class="sectionhead"><h2>Stalltage</h2>${canEdit ? '<a href="#" id="careAdd">Eintragen</a>' : ''}</div>
   <div class="card week">${care.length ? [1, 2, 3, 4, 5, 6, 7].map((d) => { const es = care.filter((k) => k.weekday === d).sort((a, b) => DAYTIMES.indexOf(a.daytime) - DAYTIMES.indexOf(b.daytime)); return `<div class="d"><b>${WDS[d]}</b><div>${es.map((k) => { const w = careWho(k, contacts); return `<div class="row spread"><span><span class="muted small">${k.daytime}</span> ${esc(w.name)}${w.role ? ` <span class="tag">${esc(w.role)}</span>` : ''}${k.notes ? `<br><span class="small muted">${esc(k.notes)}</span>` : ''}</span>${canEdit ? `<button class="btn ghost sm" data-cdel="${k.id}" aria-label="Entfernen">×</button>` : ''}</div>`; }).join('') || '<span class="muted small">–</span>'}</div></div>`; }).join('')
     : `<p class="empty">${canEdit ? 'Wer kümmert sich an welchem Tag? Z. B. Mo abends du, Di abends deine Pflegebeteiligung. Das sehen alle auf der Startseite unter „Heute im Stall“.' : 'Noch keine festen Stalltage eingetragen.'}</p>`}</div>
 
-  ${changes.length ? `<div class="card soft"><b class="small">Tausch & Änderungen</b>${changes.map((c) => { const w = careWho(c, contacts); return `<div class="row spread" style="margin-top:6px"><span>${fmtDay(c.date)} ${c.daytime}: <b>${esc(w.name)}</b>${c.notes ? ` <span class="small muted">· ${esc(c.notes)}</span>` : ''}</span><button class="btn ghost sm" data-ccdel="${c.id}" aria-label="Entfernen">×</button></div>`; }).join('')}</div>` : ''}
-  <button class="btn light block" id="swapH" style="margin-bottom:12px">Tausch für ${esc(h.name)} eintragen</button>
+  ${changes.length ? `<div class="card soft"><b class="small">Tausch & Änderungen</b>${changes.map((c) => { const w = careWho(c, contacts); return `<div class="row spread" style="margin-top:6px"><span>${fmtDay(c.date)} ${c.daytime}: <b>${esc(w.name)}</b>${c.notes ? ` <span class="small muted">· ${esc(c.notes)}</span>` : ''}</span>${canEdit ? `<button class="btn ghost sm" data-ccdel="${c.id}" aria-label="Entfernen">×</button>` : ''}</div>`; }).join('')}</div>` : ''}
+  ${canEdit ? `<button class="btn light block" id="swapH" style="margin-bottom:12px">Tausch für ${esc(h.name)} eintragen</button>` : ''}` : ''}
 
   <div class="sectionhead"><h2>Vertretung & Kontakte</h2>${canEdit ? '<a href="#" id="cAdd">Hinzufügen</a>' : ''}</div>
   <div class="card">${contacts.length ? `<div class="list">${contacts.map((c) => { const ph = contactPhone(c); return `<div class="row top" ${canEdit ? `data-hc="${c.id}" style="cursor:pointer"` : ''}>${c.user_id ? avatar(c.user_id, 1) : `<span class="avatar sm" aria-hidden="true">${esc(initials(c.name))}</span>`}<div class="grow"><b>${esc(contactName(c))}</b> <span class="tag">${esc(ROLES[c.role])}</span>${c.notes ? `<div class="small muted">${esc(c.notes)}</div>` : ''}</div>${ph ? `<a class="btn light sm" href="tel:${esc(ph.replace(/[^+0-9]/g, ''))}">${esc(ph)}</a>` : ''}</div>`; }).join('')}</div>`
     : `<p class="empty">${canEdit ? 'Wer springt ein, wenn du nicht kannst? Trag Personen aus dem Stall oder von außen ein, z. B. eine Pflegebeteiligung mit Telefonnummer.' : 'Noch niemand eingetragen.'}</p>`}</div>
+
+  ${!guest ? `<div class="sectionhead"><h2>Gastzugänge</h2>${canManageGuests && activeGuests.length < 2 ? '<a href="#" id="guestAdd">Gast anlegen</a>' : ''}</div>
+  <div class="card">${gs.length ? `<div class="list">${gs.map((g) => `<div class="row" style="${g.active ? '' : 'opacity:.55'}">${avatar(g.id, 1)}<span class="grow"><b>${esc(g.display_name)}</b> ${g.active ? '' : '<span class="tag warn">gesperrt</span>'}${g.active && g.must_change_password ? ' <span class="tag">noch nicht angemeldet</span>' : ''}</span>${canManageGuests ? `<button class="btn ghost sm" data-guest="${g.id}">…</button>` : ''}</div>`).join('')}</div>`
+    : `<p class="empty">${canManageGuests ? 'Für Pflegebeteiligungen: bis zu 2 Gäste mit eigenem Login. Sie sehen dieses Pferd, tragen Training ein, setzen den Status und bekommen Hilfe-Anfragen und Nachrichten zu diesem Pferd.' : 'Keine Gäste.'}</p>`}
+    ${activeGuests.length && !(h.owner_id === me.id && false) ? `<button class="btn block" id="teamMsg" style="margin-top:10px">Nachricht an ${esc(activeGuests.map((g) => g.display_name).join(' und '))}${h.owner_id && h.owner_id !== me.id ? ` (${esc(pname(h.owner_id))} liest mit)` : ''}</button>` : ''}</div>` : ''}
 
   <h2>Fütterung</h2>
   <div class="card"><div class="hay">
@@ -964,24 +1020,32 @@ ROUTES.pferd = async (id) => {
     <p style="margin:12px 0 0"><b class="small">Kraftfutter & Zusätze</b><br>${h.feed ? esc(h.feed).replace(/\n/g, '<br>') : '<span class="muted">nichts eingetragen</span>'}</p>
     ${canEdit ? '<button class="btn ghost sm" id="fEdit" style="margin-top:12px">Fütterung bearbeiten</button>' : ''}</div>
 
-  <div class="sectionhead"><h2>Gesundheitspass</h2>${canEdit ? '<a href="#" id="gAdd">Eintragen</a>' : ''}</div>
+  ${showPrivate ? `<div class="sectionhead"><h2>Gesundheitspass</h2>${canEdit ? '<a href="#" id="gAdd">Eintragen</a>' : ''}</div>
   <div class="card">${latest.length ? `<div class="list">${latest.map((x) => `<div class="row top" data-hh="${x.id}" style="cursor:pointer"><div class="grow"><b>${esc(x.title)}</b>${x.title.toLowerCase() !== HEALTH[x.kind].n.toLowerCase() ? ` <span class="small muted">${esc(HEALTH[x.kind].n)}</span>` : ''}<div class="small muted">zuletzt ${fmtDay(x.date)}${x.interval_weeks ? ` · alle ${x.interval_weeks} Wochen` : ''}</div>${x.notes ? `<div class="small">${esc(x.notes)}</div>` : ''}</div>${dueTag(x)}</div>`).join('')}</div>` : `<p class="empty">${canEdit ? 'Trag Impfungen, Wurmkuren, Zahnarzt und Hufschmied ein. Die App erinnert dich rechtzeitig.' : 'Noch keine Einträge.'}</p>`}
     ${health.length > latest.length ? `<details style="margin-top:8px"><summary class="small">Ältere Einträge (${health.length - latest.length})</summary><div class="list">${health.filter((x) => !latest.includes(x)).map((x) => `<div class="small" data-hh="${x.id}">${fmtDay(x.date)} · ${esc(x.title)}</div>`).join('')}</div></details>` : ''}</div>
 
   <div class="sectionhead"><h2>Trainingsplan</h2>${canEdit ? '<a href="#" id="pAdd">Eintrag hinzufügen</a>' : ''}</div>
   <div class="card week">${[1, 2, 3, 4, 5, 6, 7].map((d) => { const es = plan.filter((p) => p.weekday === d); return `<div class="d"><b>${WDS[d]}</b><div>${es.map((p) => `<div class="row spread"><span>${esc(p.activity)}${p.duration_min ? ` <span class="muted small">${p.duration_min} Min.</span>` : ''}${p.notes ? `<br><span class="small muted">${esc(p.notes)}</span>` : ''}</span>${canEdit ? `<button class="btn ghost sm" data-pdel="${p.id}" aria-label="Entfernen">×</button>` : ''}</div>`).join('') || '<span class="muted small">–</span>'}</div></div>`; }).join('')}</div>
 
-  <div class="sectionhead"><h2>Trainingstagebuch</h2>${canEdit ? '<a href="#" id="lAdd">Heute trainiert</a>' : ''}</div>
+  <div class="sectionhead"><h2>Trainingstagebuch</h2>${canLog ? '<a href="#" id="lAdd">Heute trainiert</a>' : ''}</div>
   <div class="card">
     ${h.training_goal ? `<div class="row" style="margin-bottom:10px">${ring(stats.thisWeek, h.training_goal)}<div class="grow"><b>${stats.thisWeek >= h.training_goal ? 'Wochenziel geschafft!' : `Noch ${h.training_goal - stats.thisWeek} bis zum Wochenziel`}</b>
       <div class="small muted">Ziel: ${h.training_goal}× pro Woche${stats.streak ? ` · <b style="color:var(--ok)">${stats.streak} ${stats.streak === 1 ? 'Woche' : 'Wochen'} in Folge</b>` : ''}</div></div>${canEdit ? '<button class="btn ghost sm" id="goalEdit">Ziel</button>' : ''}</div>`
       : `<div class="row spread" style="margin-bottom:6px"><span class="small muted">${stats.thisWeek} Einheiten diese Woche</span>${canEdit ? '<button class="btn light sm" id="goalEdit">Wochenziel setzen</button>' : ''}</div>`}
-    <div class="list">${log.slice(0, 15).map((l) => `<div class="row top"><div class="grow"><b>${esc(l.activity)}</b>${l.duration_min ? ` <span class="small muted">${l.duration_min} Min.</span>` : ''}<div class="small muted">${fmtDay(l.date)} · ${esc(pname(l.author_id))}</div>${l.notes ? `<div class="small">${esc(l.notes)}</div>` : ''}</div>${canEdit ? `<button class="btn ghost sm" data-ldel="${l.id}" aria-label="Löschen">×</button>` : ''}</div>`).join('') || '<p class="empty">Noch keine Einträge.</p>'}</div></div>
-  <button class="btn light block" id="hTask">Aufgabe für ${esc(h.name)} anlegen</button>`;
+    <div class="list">${log.slice(0, 15).map((l) => `<div class="row top"><div class="grow"><b>${esc(l.activity)}</b>${l.duration_min ? ` <span class="small muted">${l.duration_min} Min.</span>` : ''}<div class="small muted">${fmtDay(l.date)} · ${esc(pname(l.author_id))}</div>${l.notes ? `<div class="small">${esc(l.notes)}</div>` : ''}</div>${canEdit || (mine && l.author_id === me.id) ? `<button class="btn ghost sm" data-ldel="${l.id}" aria-label="Löschen">×</button>` : ''}</div>`).join('') || '<p class="empty">Noch keine Einträge.</p>'}</div></div>` : ''}
+  ${canEdit ? `<button class="btn light block" id="hTask">Aufgabe für ${esc(h.name)} anlegen</button>` : ''}`;
 
   if (bd?.isToday) { const k = 'bday-' + h.id + today(); try { if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, 1); celebrate('regen'); } } catch { /* egal */ } }
-  $('#hTask').onclick = () => taskForm(null, { category: 'pferd' });
-  $('#stEdit').onclick = () => statusForm(h);
+  $('#hTask')?.addEventListener('click', () => taskForm(null, { category: 'pferd' }));
+  $('#stEdit')?.addEventListener('click', () => statusForm(h));
+  $('#teamMsg')?.addEventListener('click', () => openHorseChat(h.id));
+  $('#guestAdd')?.addEventListener('click', (e) => { e.preventDefault(); guestForm(h); });
+  $$('[data-guest]').forEach((b) => (b.onclick = () => guestManage(gs.find((g) => g.id === b.dataset.guest))));
+  if (canLog) {
+    $('#lAdd')?.addEventListener('click', (e) => { e.preventDefault(); trainingForm(h, 'log'); });
+    $$('[data-ldel]').forEach((b) => (b.onclick = () => confirmSheet('Eintrag löschen?', 'Löschen', async () => { await run(sb.from('training_log').delete().eq('id', b.dataset.ldel)); rerender(); })));
+  }
+  if (!$('#swapH')) return;
   $('#swapH').onclick = async () => swapForm(await run(sb.from('horse_contacts').select('id, horse_id, user_id, name, role')), h.id);
   $$('[data-ccdel]').forEach((b) => (b.onclick = async () => { const { error } = await sb.from('horse_care_changes').delete().eq('id', b.dataset.ccdel); if (error) return toast(error.message, true); rerender(); }));
   if (!canEdit) return;
@@ -1001,6 +1065,35 @@ ROUTES.pferd = async (id) => {
   $$('[data-pdel]').forEach((b) => (b.onclick = async () => { await run(sb.from('training_plan').delete().eq('id', b.dataset.pdel)); rerender(); }));
   $$('[data-ldel]').forEach((b) => (b.onclick = () => confirmSheet('Eintrag löschen?', 'Löschen', async () => { await run(sb.from('training_log').delete().eq('id', b.dataset.ldel)); rerender(); })));
 };
+function guestForm(h) {
+  const pw = genPw();
+  sheet(`Gast für ${h.name}`, `<form id="gfm"><p class="small muted" style="margin-top:0">Zum Beispiel für eine Pflegebeteiligung. Gäste sehen ${esc(h.name)} und für den Notfall Fütterung und Kontakte aller Pferde. Dienste, Aufgaben, Hof und den Stallchat sehen sie nicht.</p>
+    <div class="field"><label for="gn2">Name</label><input id="gn2" name="display_name" required placeholder="z. B. Lena"></div>
+    <div class="field"><label for="ge2">E-Mail-Adresse</label><input id="ge2" name="email" type="email" required autocomplete="off"></div>
+    <div class="field"><label for="gp2">Startpasswort</label><input id="gp2" name="password" value="${pw}" minlength="8" required></div>
+    <button class="btn block big">Gastzugang anlegen</button></form>`, (r, close) => {
+    $('#gfm', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target);
+      await adminCall({ action: 'create_guest', horse_id: h.id, display_name: f.display_name, email: f.email, password: f.password });
+      close();
+      const msg = `Hallo ${f.display_name}! Du hast jetzt einen Gastzugang für ${h.name} in unserer Stall-App: ${location.origin + location.pathname}\nE-Mail: ${f.email.trim().toLowerCase()}\nStartpasswort: ${f.password}\nÖffne den Link, füge die App zum Home-Bildschirm hinzu und melde dich an.`;
+      sheet('Gastzugang angelegt', `<p>Schick ${esc(f.display_name)} diese Nachricht:</p><textarea id="msgG" style="min-height:170px">${esc(msg)}</textarea>
+        <div class="row" style="margin-top:10px"><button class="btn grow" id="cpG">Kopieren</button><a class="btn light grow" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a></div>`, (r2) => {
+        $('#cpG', r2).onclick = async () => { try { await navigator.clipboard.writeText(msg); toast('Kopiert.'); } catch { $('#msgG', r2).select(); } };
+      });
+      await loadBase(); rerender();
+    };
+  });
+}
+function guestManage(g) {
+  sheet(g.display_name, `<div class="stack"><button class="btn ghost block" id="gpr">Passwort zurücksetzen</button>
+    <button class="btn ${g.active ? 'warn' : ''} block" id="gact">${g.active ? 'Gastzugang sperren' : 'Wieder freischalten'}</button></div>
+    <p class="hint">${g.active ? 'Gesperrte Gäste können sich nicht mehr anmelden. Der Platz wird frei für einen neuen Gast.' : 'Pro Pferd sind höchstens 2 Gäste gleichzeitig freigeschaltet.'}</p>`, (r, close) => {
+    $('#gpr', r).onclick = async () => { const pw = genPw(); await adminCall({ action: 'reset_password', user_id: g.id, password: pw }); close(); sheet('Neues Passwort', `<p>Das neue Startpasswort für ${esc(g.display_name)}:</p><p style="font-size:24px;font-weight:700">${esc(pw)}</p>`); await loadBase(); rerender(); };
+    $('#gact', r).onclick = async () => { await adminCall({ action: 'set_active', user_id: g.id, active: !g.active }); close(); toast(g.active ? 'Gesperrt.' : 'Freigeschaltet.'); await loadBase(); rerender(); };
+  });
+}
 function statusForm(h) {
   sheet(`${h.name} heute`, `<form id="sf"><div class="chips" style="flex-wrap:wrap">${STATUS.map((s) => `<label class="chip"><input type="checkbox" name="tag" value="${esc(s)}" ${h.status_tags?.includes(s) ? 'checked' : ''} style="width:16px;height:16px"> ${esc(s)}</label>`).join('')}</div>
     <div class="field" style="margin-top:12px"><label for="sn">Notiz</label><input id="sn" name="note" value="${esc(h.status_note || '')}" placeholder="z. B. hat nur die Hälfte gefressen"></div>
@@ -1019,6 +1112,7 @@ function swapForm(contacts, horseId) {
     <div class="field"><label>Welche Pferde?</label><div class="chips" style="flex-wrap:wrap">${S.horses.map((h) => `<label class="chip"><input type="checkbox" name="horse" value="${h.id}" ${h.id === horseId ? 'checked' : ''} style="width:16px;height:16px"> ${esc(h.name)}</label>`).join('')}</div></div>
     <div class="field"><label for="sww">Wer kümmert sich?</label><select id="sww" name="who">
       <optgroup label="Aus dem Stall">${active().map((p) => `<option value="u:${p.id}" ${p.id === me.id ? 'selected' : ''}>${esc(p.display_name)}</option>`).join('')}</optgroup>
+      ${S.people.some((p) => p.role === 'guest' && p.active) ? `<optgroup label="Gäste">${S.people.filter((p) => p.role === 'guest' && p.active).map((g) => `<option value="u:${g.id}">${esc(g.display_name)} (Gast bei ${esc(horse(g.guest_horse_id)?.name || '')})</option>`).join('')}</optgroup>` : ''}
       ${ext.length ? `<optgroup label="Von außen">${ext.map((c) => `<option value="c:${c.id}" data-h="${c.horse_id}">${esc(c.name)} (${esc(ROLES[c.role])}, ${esc(horse(c.horse_id)?.name || '')})</option>`).join('')}</optgroup>` : ''}</select></div>
     <div class="field"><label for="swn">Notiz</label><input id="swn" name="notes" placeholder="z. B. getauscht mit Aileen, dafür macht sie Samstag"></div>
     <button class="btn block big">Eintragen</button><p class="hint">Wer übernimmt und wem das Pferd gehört, bekommt eine Nachricht.</p></form>`, (r, close) => {
@@ -1045,6 +1139,7 @@ function careForm(h, contacts) {
     <div class="field"><label>Wann?</label><div class="chips">${DAYTIMES.map((t, i) => `<label class="chip"><input type="radio" name="daytime" value="${t}" ${i === 2 ? 'checked' : ''} style="width:16px;height:16px"> ${t}</label>`).join('')}</div></div>
     <div class="field"><label for="kw">Wer?</label><select id="kw" name="who">
       <optgroup label="Aus dem Stall">${active().map((p) => `<option value="u:${p.id}" ${p.id === (h.owner_id || me.id) ? 'selected' : ''}>${esc(p.display_name)}</option>`).join('')}</optgroup>
+      ${guestsOf(h.id).filter((g) => g.active).length ? `<optgroup label="Gäste">${guestsOf(h.id).filter((g) => g.active).map((g) => `<option value="u:${g.id}">${esc(g.display_name)} (Gast)</option>`).join('')}</optgroup>` : ''}
       ${ext.length ? `<optgroup label="Kontakte von außen">${ext.map((c) => `<option value="c:${c.id}">${esc(c.name)} (${esc(ROLES[c.role])})</option>`).join('')}</optgroup>` : ''}</select>
       ${ext.length ? '' : '<div class="hint">Pflegebeteiligung oder Partner zuerst unter „Vertretung & Kontakte“ anlegen, dann stehen sie hier zur Auswahl.</div>'}</div>
     <div class="field"><label for="kn">Notiz</label><input id="kn" name="notes" placeholder="z. B. reitet, füttert nur Kraftfutter"></div>
@@ -1385,7 +1480,7 @@ ROUTES.team = async () => {
   view.innerHTML = `<button class="btn block big" id="tAdd" style="margin-top:14px">Person hinzufügen</button>
   <div class="card" style="margin-top:12px"><div class="list">${S.people.map((p) => {
     const hs = S.horses.filter((h) => h.owner_id === p.id).map((h) => h.name);
-    return `<div class="row top" style="${p.active ? '' : 'opacity:.55'}">${avatar(p.id)}<div class="grow"><b>${esc(p.display_name)}</b> ${p.role === 'admin' ? '<span class="tag">Admin</span>' : ''} ${p.active ? '' : '<span class="tag warn">gesperrt</span>'} ${p.must_change_password && p.active ? '<span class="tag">noch nicht angemeldet</span>' : ''}
+    return `<div class="row top" style="${p.active ? '' : 'opacity:.55'}">${avatar(p.id)}<div class="grow"><b>${esc(p.display_name)}</b> ${p.role === 'admin' ? '<span class="tag">Admin</span>' : p.role === 'guest' ? `<span class="tag">Gast · ${esc(horse(p.guest_horse_id)?.name || '–')}</span>` : ''} ${p.active ? '' : '<span class="tag warn">gesperrt</span>'} ${p.must_change_password && p.active ? '<span class="tag">noch nicht angemeldet</span>' : ''}
       <div class="small muted" style="overflow-wrap:anywhere">${esc(p.email || '')}${hs.length ? ' · ' + esc(hs.join(', ')) : ''}</div></div>${p.id !== me.id ? `<button class="btn ghost sm" data-p="${p.id}">…</button>` : ''}</div>`;
   }).join('')}</div></div>
   <p class="hint">Neue Personen bekommen ein Startpasswort von dir, z. B. per WhatsApp. Beim ersten Anmelden legen sie ein eigenes Passwort fest. Die App-Adresse zum Teilen: <b style="overflow-wrap:anywhere">${esc(location.origin + location.pathname)}</b></p>`;
@@ -1415,10 +1510,11 @@ ROUTES.team = async () => {
     const p = person(b.dataset.p);
     sheet(p.display_name, `<div class="stack">
       <button class="btn ghost block" id="pr">Passwort zurücksetzen</button>
-      <button class="btn ghost block" id="pro">${p.role === 'admin' ? 'Admin-Rechte entziehen' : 'Zum Admin machen'}</button>
+      ${p.role === 'guest' ? '' : `<button class="btn ghost block" id="pro">${p.role === 'admin' ? 'Admin-Rechte entziehen' : 'Zum Admin machen'}</button>`}
       <button class="btn ${p.active ? 'warn' : ''} block" id="pa2">${p.active ? 'Konto sperren' : 'Konto entsperren'}</button></div>`, (r, close) => {
       $('#pr', r).onclick = async () => { const pw = genPw(); await adminCall({ action: 'reset_password', user_id: p.id, password: pw }); close(); sheet('Neues Passwort', `<p>Das neue Startpasswort für ${esc(p.display_name)}:</p><p style="font-size:24px;font-weight:700">${esc(pw)}</p><p class="hint">Beim nächsten Anmelden muss ein eigenes Passwort festgelegt werden.</p>`); rerender(); };
-      $('#pro', r).onclick = async () => { await run(sb.from('profiles').update({ role: p.role === 'admin' ? 'member' : 'admin' }).eq('id', p.id)); close(); rerender(); };
+      $('#pro', r)?.addEventListener('click', async () => { await run(sb.from('profiles').update({ role: p.role === 'admin' ? 'member' : 'admin' }).eq('id', p.id)); close(); rerender(); });
+      if (false) $('#pro', r).onclick = async () => { await run(sb.from('profiles').update({ role: p.role === 'admin' ? 'member' : 'admin' }).eq('id', p.id)); close(); rerender(); };
       $('#pa2', r).onclick = async () => { await adminCall({ action: 'set_active', user_id: p.id, active: !p.active }); close(); toast(p.active ? 'Gesperrt. Die Person kann sich nicht mehr anmelden.' : 'Entsperrt.'); rerender(); };
     });
   }));
@@ -1440,11 +1536,11 @@ ROUTES.profil = async () => {
   <h2>Meine Daten</h2><form id="mf" class="card"><div class="field"><label for="mn">Name</label><input id="mn" name="display_name" required value="${esc(me.display_name)}"></div>
     <div class="field"><label for="mp">Telefon (für Notfälle, sehen alle im Stall)</label><input id="mp" name="phone" type="tel" value="${esc(me.phone || '')}"></div>
     <div class="field"><label for="mb">Geburtstag</label><input id="mb" name="birthday" type="date" value="${esc(me.birthday || '')}"><div class="hint">Die anderen sehen nur Tag und Monat und bekommen an deinem Geburtstag eine Erinnerung.</div></div><button class="btn">Speichern</button></form>
-  <h2>Im Handy-Kalender anzeigen</h2><div class="card"><p style="margin-top:0">Termine, deine Dienste, deine Aufgaben und Abwesenheiten erscheinen automatisch in deinem Kalender und bleiben aktuell.</p>
+  ${isGuest() ? '' : `<h2>Im Handy-Kalender anzeigen</h2><div class="card"><p style="margin-top:0">Termine, deine Dienste, deine Aufgaben und Abwesenheiten erscheinen automatisch in deinem Kalender und bleiben aktuell.</p>
     <a class="btn block" href="${esc(webcal)}">iPhone: Kalender abonnieren</a>
     <button class="btn light block" id="calCopy" style="margin-top:8px">Link kopieren (Google / Android)</button>
     <details style="margin-top:10px"><summary class="small">So geht's bei Android / Google</summary><p class="small">Link kopieren → am Computer <b>calendar.google.com</b> öffnen → links bei „Weitere Kalender“ auf + → „Per URL“ → Link einfügen. Danach erscheint er auf dem Handy in der Google-Kalender-App (ggf. dort unter Einstellungen den Kalender „Ponyhof“ einschalten).</p></details>
-    <p class="hint">Der Link ist persönlich. Wenn du ihn aus Versehen geteilt hast: <a href="#" id="calNew">neuen Link erzeugen</a>.</p></div>
+    <p class="hint">Der Link ist persönlich. Wenn du ihn aus Versehen geteilt hast: <a href="#" id="calNew">neuen Link erzeugen</a>.</p></div>`}
   <h2>Passwort ändern</h2><form id="pwf" class="card"><div class="field"><label for="np">Neues Passwort</label><input id="np" name="p" type="password" minlength="8" autocomplete="new-password" required></div><button class="btn">Ändern</button></form>
   <button class="btn ghost block" id="logout" style="margin-top:16px">Abmelden</button>
   <p class="hint" style="text-align:center">Ponyhof Manager</p>`;
@@ -1470,8 +1566,8 @@ ROUTES.profil = async () => {
     toast('Profilbild gespeichert.');
   };
   $('#mf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); await run(sb.from('profiles').update({ display_name: f.display_name.trim(), phone: f.phone.trim() || null, birthday: f.birthday || null }).eq('id', me.id)); await loadBase(); paintMe(); toast('Gespeichert.'); };
-  $('#calCopy').onclick = async () => { try { await navigator.clipboard.writeText(https); toast('Link kopiert.'); } catch { sheet('Kalender-Link', `<textarea style="min-height:120px">${esc(https)}</textarea>`); } };
-  $('#calNew').onclick = (e) => { e.preventDefault(); confirmSheet('Der alte Link funktioniert danach nicht mehr. Du musst den Kalender neu abonnieren.', 'Neuen Link erzeugen', async () => { await run(sb.rpc('renew_calendar_token')); rerender(); }); };
+  if ($('#calCopy')) $('#calCopy').onclick = async () => { try { await navigator.clipboard.writeText(https); toast('Link kopiert.'); } catch { sheet('Kalender-Link', `<textarea style="min-height:120px">${esc(https)}</textarea>`); } };
+  if ($('#calNew')) $('#calNew').onclick = (e) => { e.preventDefault(); confirmSheet('Der alte Link funktioniert danach nicht mehr. Du musst den Kalender neu abonnieren.', 'Neuen Link erzeugen', async () => { await run(sb.rpc('renew_calendar_token')); rerender(); }); };
   $('#pwf').onsubmit = async (e) => { e.preventDefault(); const { error } = await sb.auth.updateUser({ password: formData(e.target).p }); if (error) return toast(error.message, true); e.target.reset(); toast('Passwort geändert.'); };
   $('#logout').onclick = async () => { await unsubscribePush(); await sb.auth.signOut(); };
 };

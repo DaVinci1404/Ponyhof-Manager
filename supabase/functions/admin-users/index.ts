@@ -18,10 +18,42 @@ Deno.serve(async (req) => {
   const { data: { user } } = await admin.auth.getUser(jwt);
   if (!user) return json({ error: "Nicht angemeldet." }, 401);
   const { data: me } = await admin.from("profiles").select("role, active").eq("id", user.id).maybeSingle();
-  if (!me || me.role !== "admin" || !me.active) return json({ error: "Nur für Admins." }, 403);
-
+  if (!me || !me.active || me.role === "guest") return json({ error: "Nicht erlaubt." }, 403);
+  const isAdmin = me.role === "admin";
   const b = await req.json().catch(() => ({}));
+
+  // Darf die angemeldete Person die Gäste dieses Pferdes verwalten? (Admin oder Besitzerin)
+  const ownsHorse = async (horseId: string | null) => {
+    if (!horseId) return false;
+    if (isAdmin) return true;
+    const { data: h } = await admin.from("horses").select("owner_id").eq("id", horseId).maybeSingle();
+    return h?.owner_id === user.id;
+  };
+  const guestCount = async (horseId: string) => {
+    const { count } = await admin.from("profiles").select("id", { count: "exact", head: true }).eq("role", "guest").eq("active", true).eq("guest_horse_id", horseId);
+    return count ?? 0;
+  };
+  const target = b.user_id ? (await admin.from("profiles").select("id, role, guest_horse_id").eq("id", b.user_id).maybeSingle()).data : null;
+  const guestAction = ["create_guest"].includes(b.action) || (target?.role === "guest" && ["reset_password", "set_active"].includes(b.action));
+  if (!isAdmin && !(guestAction && await ownsHorse(b.action === "create_guest" ? b.horse_id : target?.guest_horse_id))) {
+    return json({ error: "Nur für Admins oder die Besitzerin des Pferdes." }, 403);
+  }
+
   try {
+    if (b.action === "create_guest") {
+      const email = String(b.email ?? "").trim().toLowerCase();
+      const name = String(b.display_name ?? "").trim();
+      if (!b.horse_id || !email || !name || String(b.password ?? "").length < 8) return json({ error: "Name, E-Mail und ein Passwort mit mindestens 8 Zeichen angeben." }, 400);
+      if (await guestCount(b.horse_id) >= 2) return json({ error: "Dieses Pferd hat schon 2 Gastzugänge. Sperre zuerst einen." }, 400);
+      const { data, error } = await admin.auth.admin.createUser({
+        email, password: b.password, email_confirm: true,
+        user_metadata: { display_name: name, must_change_password: true },
+      });
+      if (error) return json({ error: error.message.includes("already") ? "Diese E-Mail-Adresse hat schon ein Konto." : error.message }, 400);
+      const id = data.user!.id;
+      await admin.from("profiles").update({ role: "guest", guest_horse_id: b.horse_id, display_name: name, must_change_password: true }).eq("id", id);
+      return json({ id });
+    }
     if (b.action === "create") {
       const email = String(b.email ?? "").trim().toLowerCase();
       const name = String(b.display_name ?? "").trim();
@@ -47,6 +79,9 @@ Deno.serve(async (req) => {
     }
     if (b.action === "set_active") {
       if (b.user_id === user.id) return json({ error: "Du kannst dich nicht selbst sperren." }, 400);
+      if (b.active && target?.role === "guest" && target.guest_horse_id && await guestCount(target.guest_horse_id) >= 2) {
+        return json({ error: "Dieses Pferd hat schon 2 aktive Gastzugänge." }, 400);
+      }
       await admin.auth.admin.updateUserById(b.user_id, { ban_duration: b.active ? "none" : "876000h" });
       await admin.from("profiles").update({ active: !!b.active }).eq("id", b.user_id);
       if (!b.active) await admin.from("push_subscriptions").delete().eq("user_id", b.user_id);

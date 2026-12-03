@@ -14,9 +14,15 @@ webpush.setVapidDetails(
 
 type Payload = { title: string; body: string; url?: string; tag?: string };
 
+// Mitglieder ohne Gäste (Gäste bekommen nur Nachrichten zu ihrem Pferd)
 async function activeMembers() {
-  const { data } = await db.from("profiles").select("id, display_name, role").eq("active", true);
+  const { data } = await db.from("profiles").select("id, display_name, role").eq("active", true).neq("role", "guest");
   return data ?? [];
+}
+async function guestsOf(horseId: string | null) {
+  if (!horseId) return [] as string[];
+  const { data } = await db.from("profiles").select("id").eq("active", true).eq("role", "guest").eq("guest_horse_id", horseId);
+  return (data ?? []).map((g) => g.id);
 }
 async function nameOf(id: string | null) {
   if (!id) return "Jemand";
@@ -80,7 +86,7 @@ async function onEvent(type: string, r: Record<string, any>, actor: string | nul
       const { data } = await db.from("horses").select("name").eq("id", r.horse_id).maybeSingle();
       horse = data?.name ? ` (${data.name})` : "";
     }
-    return send(others(r.created_by), {
+    return send([...others(r.created_by), ...(await guestsOf(r.horse_id)).filter((id) => id !== r.created_by)], {
       title: `Hilfe gesucht${horse}`,
       body: `${who} fragt für ${deDate(r.date)}: ${short(r.what)}`,
       url: "#start", tag: `help-${r.id}`,
@@ -89,7 +95,7 @@ async function onEvent(type: string, r: Record<string, any>, actor: string | nul
   if (type === "help_taken") {
     const taker = await nameOf(r.taken_by);
     await send([r.created_by], { title: `${taker} hilft dir`, body: `${taker} übernimmt: ${short(r.what)}`, url: "#start", tag: `help-${r.id}` });
-    return send(others(r.taken_by).filter((id) => id !== r.created_by), {
+    return send([...others(r.taken_by), ...(await guestsOf(r.horse_id))].filter((id) => id !== r.created_by && id !== r.taken_by), {
       title: "Hat sich erledigt", body: `${taker} übernimmt: ${short(r.what)}`, url: "#start", tag: `help-${r.id}`,
     });
   }
