@@ -215,6 +215,7 @@ async function start() {
   if (!started) { started = true; listenRealtime(); window.addEventListener('hashchange', route); }
   route();
   refreshChatBadge();
+  refreshTaskBadge();
   syncPushSubscription();
 }
 sb.auth.onAuthStateChange((ev) => {
@@ -253,7 +254,7 @@ ROUTES.start = async () => {
   const myHorseIds = S.horses.filter((h) => h.owner_id === me.id).map((h) => h.id);
   const [help, tasks, events, abs, hof, asg, rent, parts, health, contacts, carePlan, careChanges, defects] = await Promise.all([
     run(sb.from('help_requests').select('*').gte('date', t).neq('status', 'zurückgezogen').order('date').order('created_at')),
-    run(sb.from('tasks').select('*, task_assignees(user_id)').eq('status', 'offen').order('due_date', { nullsFirst: false })),
+    run(sb.from('tasks').select('*, task_assignees(user_id, permanent)').eq('status', 'offen').order('due_date', { nullsFirst: false })),
     run(sb.from('events').select('*').gte('starts_at', new Date(new Date().setHours(0, 0, 0, 0)).toISOString()).order('starts_at').limit(4)),
     run(sb.from('absences').select('*').lte('start_date', addDays(t, 6)).gte('end_date', t).order('start_date')),
     run(sb.from('hof_log').select('*').order('date', { ascending: false }).limit(60)),
@@ -282,7 +283,10 @@ ROUTES.start = async () => {
   const bdays = S.horses.map((h) => ({ h, b: birthdayInfo(h) })).filter((x) => x.b && x.b.inDays <= 7).sort((a, b) => a.b.inDays - b.b.inDays);
   const rentPaid = rent.some((x) => x.user_id === me.id);
   const mine = tasks.filter((x) => x.task_assignees.some((a) => a.user_id === me.id));
-  const needPeople = tasks.filter((x) => x.self_signup && x.task_assignees.length < x.people_needed && (!x.due_date || x.due_date <= addDays(t, 7)));
+  // Alle offenen Aufgaben, bei denen noch Leute fehlen (überfällige und baldige zuerst)
+  const needPeople = tasks.filter((x) => x.self_signup && x.task_assignees.length < x.people_needed && !x.task_assignees.some((a) => a.user_id === me.id))
+    .sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999'));
+  setTaskBadge(needPeople.length);
   const lastFeed = hof.find((x) => x.kind === 'futter'), lastMist = hof.find((x) => x.kind === 'mist');
   const absentToday = abs.filter((a) => a.start_date <= t);
   const pushBox = pushState();
@@ -315,7 +319,11 @@ ROUTES.start = async () => {
 
   <div class="sectionhead"><h2>Meine Aufgaben</h2><a href="#aufgaben">Alle</a></div>
   <div class="card">${mine.length ? `<div class="list">${mine.slice(0, 5).map(taskRow).join('')}</div>` : '<p class="empty">Gerade nichts für dich.</p>'}
-  ${needPeople.length ? `<p class="hint" style="margin-top:10px">${needPeople.length} ${needPeople.length === 1 ? 'Aufgabe sucht' : 'Aufgaben suchen'} noch Leute. <a href="#aufgaben">Ansehen</a></p>` : ''}</div>
+  </div>
+  ${needPeople.length ? `<div class="sectionhead"><h2>Sucht noch jemanden</h2><a href="#aufgaben" id="allOpen">Alle ${needPeople.length}</a></div>
+  <div class="card alert"><p class="small" style="margin:0 0 6px"><b>${needPeople.length} ${needPeople.length === 1 ? 'Aufgabe am Stall ist' : 'Aufgaben am Stall sind'} noch offen.</b> Wer hat Zeit?</p>
+    <div class="list">${needPeople.slice(0, 3).map((x) => `<div class="row"><div class="grow"><b>${esc(x.title)}</b><div class="small muted">${x.due_date ? (x.due_date < t ? `<span style="color:var(--warn);font-weight:600">überfällig seit ${fmtDay(x.due_date)}</span>` : 'fällig ' + fmtDay(x.due_date)) : 'ohne Termin'} · ${REC[x.recurrence]}${x.category === 'hof' ? ' · Hof' : ''}</div></div><button class="btn sm" data-join="${x.id}">Ich mach's</button></div>`).join('')}</div>
+    ${needPeople.length > 3 ? `<a href="#aufgaben" class="small" id="moreOpen" style="display:inline-block;margin-top:8px">und ${needPeople.length - 3} weitere ansehen</a>` : ''}</div>` : ''}
 
   <div class="sectionhead"><h2>Nächste Termine</h2><a href="#kalender">Kalender</a></div>
   <div class="card">${events.length ? `<div class="list">${events.map((e) => `<div class="row" data-sev="${e.id}" style="cursor:pointer"><div class="grow"><b>${esc(e.title)}</b>${e.horse_id ? ` <span class="tag">${esc(horse(e.horse_id)?.name || '')}</span>` : ''}<div class="small muted">${fmtDay(dayOfTs(e.starts_at), 1)}${e.all_day ? '' : ', ' + fmtTime(e.starts_at) + ' Uhr'}${e.location ? ' · ' + esc(e.location) : ''}${(() => { const n = parts.filter((p) => p.event_id === e.id).length; return n ? ` · ${n} dabei` : ''; })()}</div></div></div>`).join('')}</div>` : '<p class="empty">Keine Termine eingetragen.</p>'}
@@ -332,6 +340,7 @@ ROUTES.start = async () => {
   <div class="horses">${S.horses.map(horseTile).join('')}</div>`;
 
   $('#helpBtn').onclick = helpSheet;
+  [$('#allOpen'), $('#moreOpen')].forEach((a) => a?.addEventListener('click', () => { taskFilter = 'frei'; }));
   $('#defBtn').onclick = () => defectForm();
   $('#swapBtn').onclick = (e) => { e.preventDefault(); swapForm(contacts); };
   if (bdays.some((x) => x.b.isToday) || pbdays.some((x) => x.b.isToday)) { const k = 'bday-start-' + t; try { if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, 1); celebrate('regen'); } } catch { /* egal */ } }
@@ -598,8 +607,10 @@ function taskRow(t) {
       <div class="small muted">${t.due_date ? `<span ${overdue ? 'style="color:var(--warn);font-weight:600"' : ''}>${overdue ? 'überfällig seit ' : 'fällig '}${fmtDay(t.due_date)}</span> · ` : ''}${REC[t.recurrence]}${t.category !== 'stall' ? ` · ${CATN[t.category]}` : ''}${t.horse_id ? ' · ' + esc(horse(t.horse_id)?.name || '') : ''}</div>
       ${t.description ? `<div class="small" style="margin-top:4px">${esc(t.description)}</div>` : ''}
       ${t.status === 'erledigt' ? `<div class="tiny muted" style="margin-top:4px">erledigt von ${esc(pname(t.done_by))}</div>` : `
-      <div class="ppl">${ids.map(personChip).join('')}${free > 0 ? `<span class="tag ${ids.length ? '' : 'warn'}">${free === 1 ? 'noch 1 Person' : `noch ${free} Personen`}</span>` : ''}</div>
-      <div class="row" style="margin-top:8px">${isMine ? `<button class="btn ghost sm" data-leave="${t.id}">Austragen</button>` : t.self_signup && free > 0 ? `<button class="btn light sm" data-join="${t.id}">Ich mach's</button>` : ''}</div>`}
+      <div class="ppl">${t.task_assignees.map((a) => personChip(a.user_id).replace('</span>' + esc(pname(a.user_id)), '</span>' + esc(pname(a.user_id)) + (a.permanent && t.recurrence !== 'none' ? ' · dauerhaft' : ''))).join('')}${free > 0 ? `<span class="tag ${ids.length ? '' : 'warn'}">${free === 1 ? 'noch 1 Person' : `noch ${free} Personen`}</span>` : ''}</div>
+      <div class="row wrap" style="margin-top:8px">${isMine ? `<button class="btn ghost sm" data-leave="${t.id}">Austragen</button>` : t.self_signup && free > 0 ? `<button class="btn light sm" data-join="${t.id}">Ich mach's</button>` : ''}
+        ${isMine && t.self_signup && t.recurrence !== 'none' ? `<label class="check" style="min-height:36px;font-size:14px"><input type="checkbox" data-perm="${t.id}" ${t.task_assignees.find((a) => a.user_id === me.id)?.permanent ? 'checked' : ''}> Dauerhaft übernehmen</label>` : ''}</div>
+      ${isMine && t.self_signup && t.recurrence !== 'none' ? `<div class="tiny muted" style="margin-top:2px">${t.task_assignees.find((a) => a.user_id === me.id)?.permanent ? 'Du bist bei jeder neuen Runde automatisch wieder eingetragen.' : 'Nach dem Abhaken ist die nächste Runde wieder frei für andere.'}</div>` : ''}`}
     </div></div>`;
 }
 function bindTasks(root) {
@@ -610,17 +621,19 @@ function bindTasks(root) {
     if (done) {
       celebrate();
       const cheer = ['Stark gemacht!', 'Danke dir!', 'Erledigt. Die Ponys sind stolz auf dich.', 'Wieder eins weniger!', 'Läuft bei dir!'];
-      toast(cheer[Math.floor(Math.random() * cheer.length)] + (t && t.recurrence !== 'none' ? ' Die nächste ist schon angelegt.' : ''));
+      toast(cheer[Math.floor(Math.random() * cheer.length)] + (t && t.recurrence !== 'none' ? (t.self_signup && !t.task_assignees.some((a) => a.user_id === me.id && a.permanent) ? ' Die nächste Runde ist jetzt frei für andere.' : ' Die nächste ist schon angelegt.') : ''));
     }
     rerender();
   }));
   $$('[data-join]', root).forEach((b) => (b.onclick = async () => { await run(sb.rpc('task_signup', { tid: b.dataset.join, join_task: true })); toast('Eingetragen.'); rerender(); }));
+  $$('[data-perm]', root).forEach((c) => (c.onchange = async () => { await run(sb.rpc('task_set_permanent', { tid: c.dataset.perm, perm: c.checked })); toast(c.checked ? 'Du übernimmst diese Aufgabe dauerhaft.' : 'Nach dem Abhaken ist die nächste Runde wieder frei.'); rerender(); }));
   $$('[data-leave]', root).forEach((b) => (b.onclick = async () => { await run(sb.rpc('task_signup', { tid: b.dataset.leave, join_task: false })); rerender(); }));
   $$('[data-edit]', root).forEach((b) => (b.onclick = () => taskForm(taskCache.find((x) => x.id === b.dataset.edit))));
 }
 ROUTES.aufgaben = async () => {
+  refreshTaskBadge();
   head('Aufgaben', 'Wer macht was?');
-  const all = await run(sb.from('tasks').select('*, task_assignees(user_id)').order('due_date', { nullsFirst: false }).order('created_at'));
+  const all = await run(sb.from('tasks').select('*, task_assignees(user_id, permanent)').order('due_date', { nullsFirst: false }).order('created_at'));
   taskCache = all;
   const open = all.filter((t) => t.status === 'offen');
   const lists = {
@@ -652,7 +665,7 @@ function taskForm(t, preset = {}) {
     <label class="check"><input type="radio" name="mode" value="self" ${t.self_signup ? 'checked' : ''}> Jeder kann sich selbst eintragen</label>
     <label class="check"><input type="radio" name="mode" value="fixed" ${!t.self_signup ? 'checked' : ''}> Ich teile Leute fest ein</label>
     <div class="field" style="margin-top:8px"><label>Eingetragen</label>${active().map((p) => `<label class="check"><input type="checkbox" name="who" value="${p.id}" ${ids.includes(p.id) ? 'checked' : ''}> ${esc(p.display_name)}</label>`).join('')}</div>
-    <p class="hint">Wiederkehrende Aufgaben legen sich automatisch neu an, sobald sie abgehakt sind. Fest eingeteilte Personen bleiben dabei eingetragen.</p>
+    <p class="hint">Wiederkehrende Aufgaben legen sich automatisch neu an, sobald sie abgehakt sind. Fest eingeteilte Personen bleiben dabei eingetragen. Wer sich selbst einträgt, ist beim nächsten Mal nur dabei, wenn er „Dauerhaft übernehmen“ anhakt.</p>
     <button class="btn block big">${editing ? 'Speichern' : 'Aufgabe anlegen'}</button>
     ${editing ? '<br><button type="button" class="btn ghost block" id="tdel" style="margin-top:8px">Aufgabe löschen</button>' : ''}</form>`, (r, close) => {
     $('#tf', r).onsubmit = async (e) => {
@@ -688,6 +701,12 @@ async function loadConvs() {
     return { ...c, other, title: c.kind === 'group' ? c.title || 'Stallchat' : c.kind === 'horse' ? `Team ${horse(c.horse_id)?.name || ''}: ${members.filter((m) => m.conversation_id === c.id && m.user_id !== me.id).map((m) => pname(m.user_id)).join(', ')}` : pname(other), last: msgs[0], unread: msgs.filter((m) => m.created_at > read && m.sender_id !== me.id).length };
   }).sort((a, b) => (a.kind === 'group' ? -1 : b.kind === 'group' ? 1 : (b.last?.created_at || '').localeCompare(a.last?.created_at || '')));
   return chatConvs;
+}
+function setTaskBadge(n) { const b = $('#taskBadge'); if (!b) return; b.hidden = !n; b.textContent = n > 9 ? '9+' : n; }
+async function refreshTaskBadge() {
+  if (!me || isGuest()) return;
+  const { data } = await sb.from('tasks').select('self_signup, people_needed, task_assignees(user_id)').eq('status', 'offen').eq('self_signup', true);
+  setTaskBadge((data || []).filter((x) => x.task_assignees.length < x.people_needed && !x.task_assignees.some((a) => a.user_id === me.id)).length);
 }
 async function refreshChatBadge() {
   try {
@@ -759,7 +778,7 @@ function listenRealtime() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'help_requests' }, () => { if (current === 'start') rerender(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'duty_assignments' }, () => { if (current === 'dienste') rerender(); })
     .subscribe();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) { refreshChatBadge(); if (['start', 'dienste', 'aufgaben'].includes(current)) rerender(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) { refreshChatBadge(); refreshTaskBadge(); if (['start', 'dienste', 'aufgaben'].includes(current)) rerender(); } });
 }
 
 /* ---------- Mehr ---------- */
@@ -794,7 +813,7 @@ ROUTES.kalender = async () => {
     run(sb.from('events').select('*').gte('starts_at', parse(addDays(first, -1)).toISOString()).lte('starts_at', parse(addDays(last, 1)).toISOString()).order('starts_at')),
     run(sb.from('absences').select('*').lte('start_date', last).gte('end_date', first)),
     run(sb.from('duty_assignments').select('*').gte('date', first).lte('date', last)),
-    run(sb.from('tasks').select('*, task_assignees(user_id)').eq('status', 'offen').gte('due_date', first).lte('due_date', last)),
+    run(sb.from('tasks').select('*, task_assignees(user_id, permanent)').eq('status', 'offen').gte('due_date', first).lte('due_date', last)),
     run(sb.from('event_participants').select('*')),
   ]);
   const byDay = {};
@@ -1409,7 +1428,7 @@ ROUTES.hof = async () => {
   if (!rentMonth) rentMonth = today().slice(0, 7);
   const [log, tasks, rent] = await Promise.all([
     run(sb.from('hof_log').select('*').order('date', { ascending: false }).order('created_at', { ascending: false }).limit(100)),
-    run(sb.from('tasks').select('*, task_assignees(user_id)').eq('category', 'hof').eq('status', 'offen').order('due_date', { nullsFirst: false })),
+    run(sb.from('tasks').select('*, task_assignees(user_id, permanent)').eq('category', 'hof').eq('status', 'offen').order('due_date', { nullsFirst: false })),
     run(sb.from('rent_payments').select('*').eq('month', rentMonth)),
   ]);
   taskCache = tasks;
