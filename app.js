@@ -252,7 +252,7 @@ ROUTES.start = async () => {
   const lastDay = iso(new Date(parse(t).getFullYear(), parse(t).getMonth() + 1, 0));
   const rentSoon = daysBetween(t, lastDay) <= 4;
   const myHorseIds = S.horses.filter((h) => h.owner_id === me.id).map((h) => h.id);
-  const [help, tasks, events, abs, hof, asg, rent, parts, health, contacts, carePlan, careChanges, defects] = await Promise.all([
+  const [help, tasks, events, abs, hof, asg, rent, parts, health, contacts, carePlan, careChanges, defects, wvotes] = await Promise.all([
     run(sb.from('help_requests').select('*').gte('date', t).neq('status', 'zurückgezogen').order('date').order('created_at')),
     run(sb.from('tasks').select('*, task_assignees(user_id, permanent)').eq('status', 'offen').order('due_date', { nullsFirst: false })),
     run(sb.from('events').select('*').gte('starts_at', new Date(new Date().setHours(0, 0, 0, 0)).toISOString()).order('starts_at').limit(4)),
@@ -266,6 +266,7 @@ ROUTES.start = async () => {
     run(sb.from('horse_care').select('*').eq('weekday', isoWd(t))),
     run(sb.from('horse_care_changes').select('*').eq('date', t)),
     run(sb.from('defects').select('id, title, location, urgency, status').neq('status', 'erledigt')),
+    wdates.length ? run(sb.from('duty_votes').select('slot_id, date, user_id, answer').in('date', wdates).eq('answer', 'ja')) : [],
   ]);
   const danger = defects.filter((d) => d.urgency === 'sofort');
   // Tausch ersetzt den festen Plan für dasselbe Pferd und dieselbe Tageszeit
@@ -314,7 +315,8 @@ ROUTES.start = async () => {
   <div class="sectionhead"><h2>Dieses Wochenende</h2><a href="#dienste">Alle Dienste</a></div>
   <div class="weekend-mini">${S.slots.filter((s) => s.active).map((s) => {
     const d = addDays(fri, s.weekday - 5); const a = asg.find((x) => x.slot_id === s.id && x.date === d);
-    return `<a href="#dienste" class="${a ? '' : 'free'}"><b>${esc(s.label)}</b>${a ? esc(pname(a.user_id)) : 'noch frei'}</a>`;
+    const can = a ? [] : wvotes.filter((v) => v.slot_id === s.id && v.date === d).map((v) => pname(v.user_id));
+    return `<a href="#dienste" class="${a ? '' : 'free'}"><b>${esc(s.label)}</b>${a ? esc(pname(a.user_id)) : `noch frei${can.length ? `<span class="tiny" style="display:block;color:var(--maybe);font-weight:600">${esc(can.join(', '))} ${can.length === 1 ? 'kann' : 'können'}</span>` : ''}`}</a>`;
   }).join('') || '<p class="empty">Keine Dienstzeiten angelegt.</p>'}</div>
 
   <div class="sectionhead"><h2>Meine Aufgaben</h2><a href="#aufgaben">Alle</a></div>
@@ -461,8 +463,8 @@ ROUTES.dienste = async () => {
     const by = (ans) => people.filter((p) => ansOf(p) === ans);
     return `<div class="card slot"><div class="row spread"><h3>${esc(s.label)}</h3><span class="small muted">${fmtDay(s.date)} · ${String(s.start_time).slice(0, 5)}</span></div>
       <div class="who">${a ? `${avatar(a.user_id)}<div class="grow"><b>${esc(pname(a.user_id))}</b><div class="tiny muted">macht den Dienst</div></div>${a.user_id === me.id || isAdmin() ? `<button class="btn ghost sm" data-unassign="${s.id}|${s.date}">${a.user_id === me.id ? 'Abgeben' : 'Entfernen'}</button>` : ''}`
-        : `<span class="tag warn">Noch frei</span><span class="grow"></span><button class="btn sm" data-take="${s.id}|${s.date}">Ich übernehme</button>`}</div>
-      <label>Kannst du?</label><div class="seg" data-vote="${s.id}|${s.date}">${['ja', 'vielleicht', 'nein'].map((x) => `<button type="button" class="${x} ${myV === x ? 'on' : ''}" data-a="${x}">${{ ja: 'Ja', vielleicht: 'Vielleicht', nein: 'Nein' }[x]}</button>`).join('')}</div>
+        : `<span class="tag warn">Noch frei</span><span class="grow small muted">Tippe „Ja“, um ihn zu übernehmen.</span>`}</div>
+      <label>Kannst du? <span class="tiny">${a ? (a.user_id === me.id ? '(„Nein“ oder „Vielleicht“ gibt deinen Dienst ab)' : '(„Ja“ heißt: ich könnte einspringen)') : '(„Ja“ trägt dich fest ein)'}</span></label><div class="seg" data-vote="${s.id}|${s.date}">${['ja', 'vielleicht', 'nein'].map((x) => `<button type="button" class="${x} ${myV === x ? 'on' : ''}" data-a="${x}">${{ ja: 'Ja', vielleicht: 'Vielleicht', nein: 'Nein' }[x]}</button>`).join('')}</div>
       <div class="votes">${['ja', 'vielleicht', 'nein', 'keine'].map((ans) => by(ans).map((p) => `<span><i class="dot ${ans}"></i>${esc(p.display_name)}${absent.includes(p.id) ? ' (abwesend)' : ''}</span>`).join('')).join('')}</div>
       ${isAdmin() ? `<div class="row" style="margin-top:12px"><select data-assign="${s.id}|${s.date}" aria-label="Einteilen"><option value="">Einteilen …</option>${[...by('ja'), ...by('vielleicht'), ...by('keine'), ...by('nein')].map((p) => `<option value="${p.id}">${esc(p.display_name)}${v.find((x) => x.user_id === p.id) ? ' · ' + v.find((x) => x.user_id === p.id).answer : ''}</option>`).join('')}</select></div>` : ''}
     </div>`;
@@ -476,6 +478,14 @@ ROUTES.dienste = async () => {
   $$('[data-vote]').forEach((g) => $$('button', g).forEach((b) => (b.onclick = async () => {
     const [slot_id, date] = g.dataset.vote.split('|');
     await run(sb.from('duty_votes').upsert({ slot_id, date, user_id: me.id, answer: b.dataset.a, updated_at: new Date().toISOString() }));
+    const cur = asg.find((a) => a.slot_id === slot_id && a.date === date);
+    if (b.dataset.a === 'ja' && !cur) {
+      const { error } = await sb.from('duty_assignments').insert({ slot_id, date, user_id: me.id });
+      toast(error ? 'Jemand anderes war schneller. Dein Ja ist als Einspringen gespeichert.' : 'Eingetragen. Du machst diesen Dienst. Danke!', !!error);
+    } else if (b.dataset.a !== 'ja' && cur?.user_id === me.id) {
+      await run(sb.from('duty_assignments').delete().eq('slot_id', slot_id).eq('date', date));
+      toast('Du hast den Dienst abgegeben. Er ist jetzt wieder frei.');
+    }
     rerender();
   })));
   $$('[data-take]').forEach((b) => (b.onclick = async () => {
