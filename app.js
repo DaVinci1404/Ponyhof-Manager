@@ -296,7 +296,7 @@ ROUTES.start = async () => {
   view.innerHTML = `
   ${pushBox}
   ${myH ? '<div id="myHorse"></div>' : ''}
-  ${[11, 0].includes(new Date().getMonth()) ? `<button class="card" id="wrapBtn" style="display:block;width:100%;text-align:left;margin-top:14px;cursor:pointer;color:#fff;border:0;background:linear-gradient(135deg,#344b3b,#80634c)"><b style="font-size:18px">Dein Stalljahr ${wrapYear()} ist da</b><div class="small" style="opacity:.85">Deine Dienste, Trainings und Abzeichen in einer Rückschau. Antippen!</div></button>` : ''}
+  ${wrapTime() ? `<button class="card" id="wrapBtn" style="display:block;width:100%;text-align:left;margin-top:14px;cursor:pointer;color:#fff;border:0;background:linear-gradient(135deg,#344b3b,#80634c)"><b style="font-size:18px">Dein Stalljahr ${wrapYear()} ist da</b><div class="small" style="opacity:.85">Deine Dienste, Trainings und Abzeichen in einer Rückschau. Antippen!</div></button>` : ''}
   ${danger.map((d) => `<a href="#defekte" class="card" style="display:block;margin-top:14px;background:var(--warn);border-color:var(--warn);color:#fff;text-decoration:none"><b>Achtung: ${esc(d.title)}</b><div class="small">${esc(d.location)} · ${d.status === 'in_arbeit' ? 'wird gerade repariert' : 'noch nicht behoben'}</div></a>`).join('')}
   ${bdays.filter((x) => x.b.isToday).map((x) => `<a href="#pferd/${x.h.id}" class="card" style="display:block;margin-top:14px;background:#fdf0c8;border-color:transparent;color:#4a3b12;text-decoration:none"><b>${esc(x.h.name)} hat heute Geburtstag!</b><div class="small">${x.b.age > 0 ? `Wird ${x.b.age}. ` : ''}Ein Leckerli zur Feier?</div></a>`).join('')}
   ${pbdays.filter((x) => x.b.isToday).map((x) => `<a href="#chat" class="card" style="display:block;margin-top:14px;background:#fdf0c8;border-color:transparent;color:#4a3b12;text-decoration:none">${x.p.id === me.id ? `<b>Alles Gute zum Geburtstag, ${esc(me.display_name)}!</b><div class="small">Der ganze Stall wünscht dir einen schönen Tag.</div>` : `<b>${esc(x.p.display_name)} hat heute Geburtstag!</b><div class="small">Schreib ihr im Chat einen Gruß.</div>`}</a>`).join('')}
@@ -488,6 +488,7 @@ ROUTES.dienste = async () => {
     const cur = asg.find((a) => a.slot_id === slot_id && a.date === date);
     if (b.dataset.a === 'ja' && !cur) {
       const { error } = await sb.from('duty_assignments').insert({ slot_id, date, user_id: me.id });
+      if (!error) setTimeout(checkBadges, 1500);
       toast(error ? 'Jemand anderes war schneller. Dein Ja ist als Einspringen gespeichert.' : 'Eingetragen. Du machst diesen Dienst. Danke!', !!error);
     } else if (b.dataset.a !== 'ja' && cur?.user_id === me.id) {
       await run(sb.from('duty_assignments').delete().eq('slot_id', slot_id).eq('date', date));
@@ -636,7 +637,7 @@ function bindTasks(root) {
     const done = !b.classList.contains('done');
     await run(sb.rpc('task_set_done', { tid: b.dataset.done, done }));
     if (done) {
-      celebrate();
+      celebrate(); setTimeout(checkBadges, 1500);
       const cheer = ['Stark gemacht!', 'Danke dir!', 'Erledigt. Die Ponys sind stolz auf dich.', 'Wieder eins weniger!', 'Läuft bei dir!'];
       toast(cheer[Math.floor(Math.random() * cheer.length)] + (t && t.recurrence !== 'none' ? (t.self_signup && !t.task_assignees.some((a) => a.user_id === me.id && a.permanent) ? ' Die nächste Runde ist jetzt frei für andere.' : ' Die nächste ist schon angelegt.') : ''));
     }
@@ -1427,6 +1428,7 @@ function trainingForm(h, mode) {
       if (plan) row.weekday = +f.weekday; else row.date = f.date || today();
       await run(sb.from(plan ? 'training_plan' : 'training_log').insert(row));
       close(); toast('Gespeichert.'); rerender();
+      if (!plan) setTimeout(checkBadges, 1500);
     };
   });
 }
@@ -1545,16 +1547,18 @@ async function renderSupWarn() {
 
 /* ---------- Abzeichen ---------- */
 const BADGES = [
-  { key: 'duties', icon: 'D', tiers: [[1, 'Erster Dienst'], [10, 'Zuverlässig'], [25, 'Stall-Herz'], [50, 'Stall-Legende']], unit: 'Dienste' },
+  { key: 'duties', icon: 'D', tiers: [[1, 'Erster Dienst'], [10, 'Zuverlässig'], [25, 'Stall-Herz'], [50, 'Stall-Legende'], [100, 'Diamant-Dienst']], unit: 'Dienste' },
   { key: 'morning', icon: 'M', tiers: [[3, 'Früher Vogel'], [10, 'Morgentau']], unit: 'Morgendienste' },
-  { key: 'tasks', icon: 'A', tiers: [[1, 'Anpacken'], [10, 'Fleißiges Pferdchen'], [30, 'Arbeitstier'], [75, 'Hofgeist']], unit: 'erledigte Aufgaben' },
+  { key: 'tasks', icon: 'A', tiers: [[1, 'Anpacken'], [10, 'Fleißiges Pferdchen'], [30, 'Arbeitstier'], [75, 'Hofgeist'], [150, 'Diamant-Hand']], unit: 'erledigte Aufgaben' },
+  { key: 'goalWeeks', icon: 'Z', tiers: [[1, 'Ziel erreicht'], [4, 'Am Ball'], [12, 'Trainingsplan-Profi'], [26, 'Halbes Jahr top'], [52, 'Ganzes Jahr top']], unit: 'Wochen mit erreichtem Trainingsziel' },
+  { key: 'bestStreak', icon: 'S', tiers: [[2, 'Zwei in Folge'], [4, 'Monatsserie'], [8, 'Unaufhaltsam'], [16, 'Eiserne Serie']], unit: 'Wochen am Stück das Ziel erreicht' },
   { key: 'trainings', icon: 'T', tiers: [[10, 'Im Sattel'], [50, 'Trainingsfleiß'], [100, 'Profi'], [200, 'Olympia-reif']], unit: 'Trainingseinheiten' },
   { key: 'helps', icon: 'H', tiers: [[1, 'Helfende Hand'], [5, 'Rettung in der Not'], [15, 'Engel des Stalls']], unit: 'übernommene Hilfe-Anfragen' },
   { key: 'fixes', icon: 'R', tiers: [[1, 'Werkzeugkiste'], [5, 'Reparatur-Profi']], unit: 'reparierte Defekte' },
   { key: 'hof', icon: 'B', tiers: [[1, 'Hofbuch'], [10, 'Hof-Profi']], unit: 'Hof-Einträge' },
   { key: 'msgs', icon: 'C', tiers: [[50, 'Plaudertasche'], [250, 'Stallfunk']], unit: 'Chatnachrichten' },
 ];
-const TIERCOL = ['#b0793f', '#9aa3ab', '#d4a72c', '#4f9a9c'];
+const TIERCOL = ['#b0793f', '#9aa3ab', '#d4a72c', '#4f9a9c', '#6a4c93'];
 async function gatherStats(year) {
   const t = today();
   const [da, td, tl, hr, df, hl, ms] = await Promise.all([
@@ -1568,7 +1572,7 @@ async function gatherStats(year) {
   ]);
   const inYear = (d) => !year || String(d || '').startsWith(String(year));
   const st = {};
-  const g = (id) => (st[id] ??= { duties: 0, morning: 0, tasks: 0, trainings: 0, helps: 0, fixes: 0, hof: 0, msgs: 0, minutes: 0, slotCount: {}, taskCount: {}, actCount: {} });
+  const g = (id) => (st[id] ??= { duties: 0, morning: 0, tasks: 0, trainings: 0, helps: 0, fixes: 0, hof: 0, msgs: 0, minutes: 0, goalWeeks: 0, bestStreak: 0, slotCount: {}, taskCount: {}, actCount: {} });
   (da.data || []).filter((x) => inYear(x.date)).forEach((x) => { const s = g(x.user_id); s.duties++; const sl = S.slots.find((y) => y.id === x.slot_id); if (sl) { s.slotCount[sl.label] = (s.slotCount[sl.label] || 0) + 1; if (String(sl.start_time) < '12') s.morning++; } });
   (td.data || []).filter((x) => x.done_by && inYear(x.done_at)).forEach((x) => { const s = g(x.done_by); s.tasks++; s.taskCount[x.title] = (s.taskCount[x.title] || 0) + 1; });
   (tl.data || []).filter((x) => x.author_id && inYear(x.date) && x.activity !== 'Pause').forEach((x) => { const s = g(x.author_id); s.trainings++; s.minutes += x.duration_min || 0; s.actCount[x.activity] = (s.actCount[x.activity] || 0) + 1; });
@@ -1576,6 +1580,19 @@ async function gatherStats(year) {
   (df.data || []).filter((x) => x.handled_by && inYear(x.resolved_at)).forEach((x) => g(x.handled_by).fixes++);
   (hl.data || []).filter((x) => x.created_by && inYear(x.date)).forEach((x) => g(x.created_by).hof++);
   (ms.data || []).filter((x) => inYear(x.created_at)).forEach((x) => g(x.sender_id).msgs++);
+  // Trainingsziele: Wochen, in denen das Wochenziel eines Pferdes erreicht wurde, zählen für die Besitzerin
+  const weekStart = (d) => addDays(d, 1 - isoWd(d));
+  const curWeek = weekStart(today());
+  S.horses.filter((h) => h.owner_id && h.training_goal).forEach((h) => {
+    const per = {};
+    (tl.data || []).filter((x) => x.horse_id === h.id && x.activity !== 'Pause' && inYear(x.date)).forEach((x) => { const w = weekStart(x.date); per[w] = (per[w] || 0) + 1; });
+    const weeks = Object.keys(per).filter((w) => per[w] >= h.training_goal && (w < curWeek || per[w] >= h.training_goal)).sort();
+    const s = g(h.owner_id);
+    s.goalWeeks += weeks.length;
+    let run = 0, best = 0, prev = null;
+    weeks.forEach((w) => { run = prev && addDays(prev, 7) === w ? run + 1 : 1; best = Math.max(best, run); prev = w; });
+    s.bestStreak = Math.max(s.bestStreak, best);
+  });
   return st;
 }
 function badgesOf(s) {
@@ -1615,6 +1632,8 @@ ROUTES.abzeichen = async () => {
 };
 
 /* ---------- Stalljahr (Jahresauswertung) ---------- */
+// Der Jahresrückblick ist vom 1. Dezember bis 31. Januar zu sehen
+const wrapTime = () => [11, 0].includes(new Date().getMonth());
 const wrapYear = () => (new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : new Date().getFullYear());
 async function showWrapped() {
   const y = wrapYear(), h = myHorse();
@@ -1624,7 +1643,7 @@ async function showWrapped() {
     h ? sb.from('horse_costs').select('amount, category, date').eq('horse_id', h.id).gte('date', `${y}-01-01`).lte('date', `${y}-12-31`) : { data: [] },
     sb.from('event_participants').select('created_at').eq('user_id', me.id),
   ]);
-  const s = st[me.id] || { duties: 0, morning: 0, tasks: 0, trainings: 0, helps: 0, fixes: 0, hof: 0, msgs: 0, minutes: 0, slotCount: {}, taskCount: {}, actCount: {} };
+  const s = st[me.id] || { goalWeeks: 0, bestStreak: 0, duties: 0, morning: 0, tasks: 0, trainings: 0, helps: 0, fixes: 0, hof: 0, msgs: 0, minutes: 0, slotCount: {}, taskCount: {}, actCount: {} };
   const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0];
   const cost = (costs.data || []).reduce((a, c) => a + +c.amount, 0);
   const costTop = top((costs.data || []).reduce((o, c) => ((o[c.category] = (o[c.category] || 0) + +c.amount), o), {}));
@@ -1968,7 +1987,7 @@ ROUTES.profil = async () => {
     <label class="btn light block" for="avf" style="color:var(--green)">Eigenes Bild hochladen</label><input type="file" id="avf" accept="image/*" hidden>
     ${me.avatar_path || me.avatar_horse_id ? '<button class="btn ghost block" id="avClr">Bild entfernen (nur Initialen)</button>' : ''}</div></div>
   <div id="myBadges"></div>
-  <button class="btn light block" id="wrapBtn2" style="margin-top:12px">Mein Stalljahr ${wrapYear()} ansehen</button>
+  ${wrapTime() ? `<button class="btn light block" id="wrapBtn2" style="margin-top:12px">Mein Stalljahr ${wrapYear()} ansehen</button>` : ''}
   <h2>Meine Daten</h2><form id="mf" class="card"><div class="field"><label for="mn">Name</label><input id="mn" name="display_name" required value="${esc(me.display_name)}"></div>
     <div class="field"><label for="mp">Telefon (für Notfälle, sehen alle im Stall)</label><input id="mp" name="phone" type="tel" value="${esc(me.phone || '')}"></div>
     <div class="field"><label for="mb">Geburtstag</label><input id="mb" name="birthday" type="date" value="${esc(me.birthday || '')}"><div class="hint">Die anderen sehen nur Tag und Monat und bekommen an deinem Geburtstag eine Erinnerung.</div></div><button class="btn">Speichern</button></form>
@@ -1981,7 +2000,7 @@ ROUTES.profil = async () => {
   <button class="btn ghost block" id="logout" style="margin-top:16px">Abmelden</button>
   <p class="hint" style="text-align:center">Ponyhof Manager</p>`;
   bindPushBox(view);
-  renderMyBadges(); $('#wrapBtn2').onclick = showWrapped;
+  renderMyBadges(); $('#wrapBtn2')?.addEventListener('click', showWrapped);
   const setMe = async (row) => { await run(sb.from('profiles').update(row).eq('id', me.id)); await loadBase(); paintMe(); rerender(); };
   $$('[data-col]').forEach((b) => (b.onclick = () => setMe({ color: b.dataset.col })));
   $$('[data-avh]').forEach((b) => (b.onclick = () => setMe({ avatar_horse_id: b.dataset.avh, avatar_path: null })));
