@@ -298,8 +298,7 @@ ROUTES.start = async () => {
   ${myH ? '<div id="myHorse"></div>' : ''}
   ${wrapTime() ? `<button class="card" id="wrapBtn" style="display:block;width:100%;text-align:left;margin-top:14px;cursor:pointer;color:#fff;border:0;background:linear-gradient(135deg,#344b3b,#80634c)"><b style="font-size:18px">Dein Stalljahr ${wrapYear()} ist da</b><div class="small" style="opacity:.85">Deine Dienste, Trainings und Abzeichen in einer Rückschau. Antippen!</div></button>` : ''}
   ${danger.map((d) => `<a href="#defekte" class="card" style="display:block;margin-top:14px;background:var(--warn);border-color:var(--warn);color:#fff;text-decoration:none"><b>Achtung: ${esc(d.title)}</b><div class="small">${esc(d.location)} · ${d.status === 'in_arbeit' ? 'wird gerade repariert' : 'noch nicht behoben'}</div></a>`).join('')}
-  ${bdays.filter((x) => x.b.isToday).map((x) => `<a href="#pferd/${x.h.id}" class="card" style="display:block;margin-top:14px;background:#fdf0c8;border-color:transparent;color:#4a3b12;text-decoration:none"><b>${esc(x.h.name)} hat heute Geburtstag!</b><div class="small">${x.b.age > 0 ? `Wird ${x.b.age}. ` : ''}Ein Leckerli zur Feier?</div></a>`).join('')}
-  ${pbdays.filter((x) => x.b.isToday).map((x) => `<a href="#chat" class="card" style="display:block;margin-top:14px;background:#fdf0c8;border-color:transparent;color:#4a3b12;text-decoration:none">${x.p.id === me.id ? `<b>Alles Gute zum Geburtstag, ${esc(me.display_name)}!</b><div class="small">Der ganze Stall wünscht dir einen schönen Tag.</div>` : `<b>${esc(x.p.display_name)} hat heute Geburtstag!</b><div class="small">Schreib ihr im Chat einen Gruß.</div>`}</a>`).join('')}
+  <div id="bdayBox"></div>
   ${pbdays.filter((x) => !x.b.isToday).length ? `<p class="hint">${pbdays.filter((x) => !x.b.isToday).map((x) => `${esc(x.p.display_name)} hat ${x.b.inDays === 1 ? 'morgen' : `am ${x.b.label}`} Geburtstag.`).join(' ')}</p>` : ''}
   ${dueSoon.length ? `<div class="card alert" style="margin-top:14px"><b>Bald fällig</b>${dueSoon.map((x) => `<a href="#pferd/${x.horse_id}" class="row spread" style="color:inherit;text-decoration:none;margin-top:6px"><span>${esc(horse(x.horse_id)?.name || '')}: ${esc(x.title)}</span><span class="small">${x.next_due < t ? 'überfällig' : fmtDay(x.next_due)}</span></a>`).join('')}</div>` : ''}
   ${rentSoon ? `<div class="card ${rentPaid ? 'soft' : 'alert'}" style="margin-top:14px"><b>Stallmiete ${MON[parse(t).getMonth()]}</b><div class="small">${rentPaid ? 'Ist bei dir erledigt. Danke!' : `Bitte bis ${fmtDay(lastDay, 1)} passend bereithalten.`}</div></div>` : ''}
@@ -322,6 +321,7 @@ ROUTES.start = async () => {
     return `<a href="#dienste" class="${a ? '' : 'free'}"><b>${esc(s.label)}</b>${a ? esc(pname(a.user_id)) : `noch frei${can.length ? `<span class="tiny" style="display:block;color:var(--maybe);font-weight:600">${esc(can.join(', '))} ${can.length === 1 ? 'kann' : 'können'}</span>` : ''}`}</a>`;
   }).join('') || '<p class="empty">Keine Dienstzeiten angelegt.</p>'}</div>
 
+  <div id="kudosBox"></div>
   <div class="sectionhead"><h2>Meine Aufgaben</h2><a href="#aufgaben">Alle</a></div>
   <div class="card">${mine.length ? `<div class="list">${mine.slice(0, 5).map(taskRow).join('')}</div>` : '<p class="empty">Gerade nichts für dich.</p>'}
   </div>
@@ -352,7 +352,8 @@ ROUTES.start = async () => {
   [$('#allOpen'), $('#moreOpen')].forEach((a) => a?.addEventListener('click', () => { taskFilter = 'frei'; }));
   $('#defBtn').onclick = () => defectForm();
   $('#swapBtn').onclick = (e) => { e.preventDefault(); swapForm(contacts); };
-  if (bdays.some((x) => x.b.isToday) || pbdays.some((x) => x.b.isToday)) { const k = 'bday-start-' + t; try { if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, 1); celebrate('regen'); } } catch { /* egal */ } }
+  renderBirthdays(bdays.filter((x) => x.b.isToday).map((x) => x.h), pbdays.filter((x) => x.b.isToday).map((x) => x.p));
+  renderKudos(); seasonFx();
   $$('[data-sev]').forEach((b) => (b.onclick = () => eventDetail(events.find((e) => e.id === b.dataset.sev))));
   bindHelp(view);
   bindTasks(view);
@@ -557,7 +558,7 @@ function celebrate(kind) {
   } else if (kind === 'raketen') {
     for (let i = 0; i < 4; i++) rockets.push({ x: W * (.2 + i * .2) + R(-20, 20), y: H + 10, vy: R(-13, -10.5), vx: R(-.8, .8), delay: i * 12, boom: H * R(.18, .4), col: pick(COLORS) });
   } else {
-    const shapes = ['shoe', 'carrot', 'heart', 'shoe', 'carrot'];
+    const shapes = kind === 'konfetti' ? ['rect', 'rect', 'rect', 'heart'] : kind === 'herzen' ? ['heart'] : ['shoe', 'carrot', 'heart', 'shoe', 'carrot'];
     for (let i = 0; i < 90; i++) parts.push({ x: R(0, W), y: R(-H * .6, -10), vx: R(-1, 1), vy: R(2, 4.5), rot: R(0, 6.3), vr: R(-.12, .12), life: 200, max: 200, col: pick(COLORS), size: R(9, 15), drag: 1, grav: .03, type: pick(shapes) });
   }
   const shape = (p) => {
@@ -569,6 +570,8 @@ function celebrate(kind) {
     } else if (p.type === 'carrot') {
       g.fillStyle = '#ff8a2a'; g.beginPath(); g.moveTo(-s * .3, -s * .5); g.lineTo(s * .3, -s * .5); g.lineTo(0, s * .7); g.closePath(); g.fill();
       g.fillStyle = '#4caf50'; g.fillRect(-s * .22, -s * .8, s * .14, s * .32); g.fillRect(s * .06, -s * .8, s * .14, s * .32);
+    } else if (p.type === 'rect') {
+      g.fillStyle = p.col; g.fillRect(-s * .35, -s * .2, s * .7, s * .4);
     } else if (p.type === 'heart') {
       g.fillStyle = p.col; g.beginPath(); g.moveTo(0, s * .35);
       g.bezierCurveTo(-s * .8, -s * .2, -s * .3, -s * .8, 0, -s * .3); g.bezierCurveTo(s * .3, -s * .8, s * .8, -s * .2, 0, s * .35); g.fill();
@@ -578,7 +581,7 @@ function celebrate(kind) {
   const frame = () => {
     t++;
     g.clearRect(0, 0, W, H);
-    if (kind !== 'regen') { // kurz Nacht: Himmel abdunkeln, damit Funken leuchten
+    if (kind === 'feuerwerk' || kind === 'raketen') { // kurz Nacht: Himmel abdunkeln, damit Funken leuchten
       const night = Math.min(1, t / 12) * Math.min(1, Math.max(0, (330 - t) / 40), parts.length || pending.length || rockets.some((r) => !r.done) ? 1 : 0);
       g.globalCompositeOperation = 'source-over';
       g.fillStyle = `rgba(14,22,30,${.62 * night})`; g.fillRect(0, 0, W, H);
@@ -624,7 +627,7 @@ function taskRow(t) {
     <div class="grow"><div class="row spread top"><b class="title">${esc(t.title)}</b>${canEdit ? `<button class="btn ghost sm" data-edit="${t.id}" aria-label="Bearbeiten">…</button>` : ''}</div>
       <div class="small muted">${t.due_date ? `<span ${overdue ? 'style="color:var(--warn);font-weight:600"' : ''}>${overdue ? 'überfällig seit ' : 'fällig '}${fmtDay(t.due_date)}</span> · ` : ''}${REC[t.recurrence]}${t.category !== 'stall' ? ` · ${CATN[t.category]}` : ''}${t.horse_id ? ' · ' + esc(horse(t.horse_id)?.name || '') : ''}</div>
       ${t.description ? `<div class="small" style="margin-top:4px">${esc(t.description)}</div>` : ''}
-      ${t.status === 'erledigt' ? `<div class="tiny muted" style="margin-top:4px">erledigt von ${esc(pname(t.done_by))}</div>` : `
+      ${t.status === 'erledigt' ? `<div class="tiny muted" style="margin-top:4px">erledigt von ${esc(pname(t.done_by))}${t.done_by && t.done_by !== me.id ? ` ${thankBtn('task', t.id, t.done_by, t.title)}` : ''}</div>` : `
       <div class="ppl">${t.task_assignees.map((a) => personChip(a.user_id).replace('</span>' + esc(pname(a.user_id)), '</span>' + esc(pname(a.user_id)) + (a.permanent && t.recurrence !== 'none' ? ' · dauerhaft' : ''))).join('')}${free > 0 ? `<span class="tag ${ids.length ? '' : 'warn'}">${free === 1 ? 'noch 1 Person' : `noch ${free} Personen`}</span>` : ''}</div>
       <div class="row wrap" style="margin-top:8px">${isMine ? `<button class="btn ghost sm" data-leave="${t.id}">Austragen</button>` : t.self_signup && free > 0 ? `<button class="btn light sm" data-join="${t.id}">Ich mach's</button>` : ''}
         ${isMine && t.self_signup && t.recurrence !== 'none' ? `<label class="check" style="min-height:36px;font-size:14px"><input type="checkbox" data-perm="${t.id}" ${t.task_assignees.find((a) => a.user_id === me.id)?.permanent ? 'checked' : ''}> Dauerhaft übernehmen</label>` : ''}</div>
@@ -649,6 +652,7 @@ function bindTasks(root) {
   $$('[data-edit]', root).forEach((b) => (b.onclick = () => taskForm(taskCache.find((x) => x.id === b.dataset.edit))));
 }
 ROUTES.aufgaben = async () => {
+  await loadSentThanks();
   refreshTaskBadge();
   head('Aufgaben', 'Wer macht was?');
   const all = await run(sb.from('tasks').select('*, task_assignees(user_id, permanent)').order('due_date', { nullsFirst: false }).order('created_at'));
@@ -666,7 +670,7 @@ ROUTES.aufgaben = async () => {
     <div class="card"><div class="list">${lists[taskFilter].map(taskRow).join('') || `<p class="empty">${taskFilter === 'meine' ? 'Du hast gerade keine Aufgaben. Unter „Sucht Leute“ findest du welche zum Eintragen.' : 'Nichts da.'}</p>`}</div></div>`;
   $$('[data-f]').forEach((b) => (b.onclick = () => { taskFilter = b.dataset.f; rerender(); }));
   $('#newTask').onclick = () => taskForm();
-  bindTasks(view);
+  bindTasks(view); bindThanks(view);
 };
 function taskForm(t, preset = {}) {
   const editing = !!t;
@@ -763,9 +767,35 @@ async function chatView(cid) {
     const d = dayOfTs(m.created_at);
     if (d !== lastDay) { box.insertAdjacentHTML('beforeend', `<div class="daysep">${fmtDay(d, 1)}</div>`); lastDay = d; }
     const mine = m.sender_id === me.id;
-    box.insertAdjacentHTML('beforeend', `<div class="msg ${mine ? 'me' : ''}" data-id="${m.id}">${!mine && c?.kind !== 'direct' ? `<span class="who">${esc(pname(m.sender_id))}</span>` : ''}${esc(m.content)}<time>${fmtTime(m.created_at)}</time></div>`);
+    box.insertAdjacentHTML('beforeend', `<div class="msg ${mine ? 'me' : ''}" data-id="${m.id}">${!mine && c?.kind !== 'direct' ? `<span class="who">${esc(pname(m.sender_id))}</span>` : ''}${esc(m.content)}<time>${fmtTime(m.created_at)}</time></div><div class="reacts ${mine ? 'me' : ''}" data-r="${m.id}"></div>`);
   };
   msgs.forEach(add);
+  // Reaktionen laden und anzeigen; Tippen auf eine Nachricht öffnet die Auswahl
+  const reacts = {};
+  if (msgs.length) { const { data } = await sb.from('message_reactions').select('*').in('message_id', msgs.map((m) => m.id)); (data || []).forEach((r) => (reacts[r.message_id] ??= []).push(r)); }
+  const paintR = (mid) => { const el = box.querySelector(`[data-r="${mid}"]`); if (!el) return; const rs = reacts[mid] || []; const by = {};
+    rs.forEach((r) => (by[r.emoji] ??= []).push(r.user_id));
+    el.innerHTML = Object.entries(by).map(([e, us]) => `<button class="react ${us.includes(me.id) ? 'on' : ''}" data-re="${mid}|${e}" title="${esc(us.map(pname).join(', '))}">${e} ${us.length}</button>`).join(''); };
+  msgs.forEach((m) => paintR(m.id));
+  const toggleR = async (mid, e) => {
+    const mine = (reacts[mid] || []).find((r) => r.user_id === me.id && r.emoji === e);
+    if (mine) { reacts[mid] = reacts[mid].filter((r) => r !== mine); paintR(mid); await sb.from('message_reactions').delete().eq('message_id', mid).eq('user_id', me.id).eq('emoji', e); }
+    else { (reacts[mid] ??= []).push({ message_id: mid, user_id: me.id, emoji: e }); paintR(mid); await sb.from('message_reactions').insert({ message_id: mid, emoji: e }); }
+  };
+  box.addEventListener('click', (ev) => {
+    const chip = ev.target.closest('[data-re]');
+    if (chip) { const [mid, e] = chip.dataset.re.split('|'); return toggleR(mid, e); }
+    const pick = ev.target.closest('[data-pick]');
+    if (pick) { const [mid, e] = pick.dataset.pick.split('|'); box.querySelectorAll('.rpick').forEach((x) => x.remove()); return toggleR(mid, e); }
+    const bubble = ev.target.closest('.msg');
+    box.querySelectorAll('.rpick').forEach((x) => x.remove());
+    if (!bubble) return;
+    bubble.insertAdjacentHTML('afterend', `<div class="rpick ${bubble.classList.contains('me') ? 'me' : ''}">${['❤️', '🐴', '😂', '👍', '🥕'].map((e) => `<button data-pick="${bubble.dataset.id}|${e}" aria-label="Reagieren mit ${e}">${e}</button>`).join('')}</div>`);
+  });
+  chatView.onReact = (ev, r) => { if (!box.isConnected || !box.querySelector(`[data-r="${r.message_id}"]`)) return;
+    if (ev === 'INSERT' && !(reacts[r.message_id] || []).some((x) => x.user_id === r.user_id && x.emoji === r.emoji)) (reacts[r.message_id] ??= []).push(r);
+    if (ev === 'DELETE') reacts[r.message_id] = (reacts[r.message_id] || []).filter((x) => !(x.user_id === r.user_id && x.emoji === r.emoji));
+    paintR(r.message_id); };
   if (!msgs.length) box.innerHTML = '<p class="empty" style="text-align:center">Noch keine Nachrichten. Schreib die erste!</p>';
   const toBottom = () => window.scrollTo(0, document.body.scrollHeight);
   toBottom();
@@ -795,6 +825,9 @@ function listenRealtime() {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) => { if (!chatView.onMessage?.(p.new)) refreshChatBadge(); if (current === 'chat') rerender(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'help_requests' }, () => { if (current === 'start') rerender(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'duty_assignments' }, () => { if (current === 'dienste') rerender(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'message_reactions' }, (p) => chatView.onReact?.(p.eventType, p.eventType === 'DELETE' ? p.old : p.new))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'greetings' }, () => { if (current === 'start') rerender(); })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'thanks' }, (p) => { if (p.new.to_user === me?.id && current === 'start') renderKudos(); })
     .subscribe();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && me) { refreshChatBadge(); refreshTaskBadge(); if (['start', 'dienste', 'aufgaben'].includes(current)) rerender(); } });
 }
@@ -1500,6 +1533,131 @@ function defectForm() {
   });
 }
 
+/* ---------- Geburtstage mit Glückwünschen ---------- */
+const GREETS = ['Alles Gute zum Geburtstag! 🎉', 'Hab einen wunderschönen Tag! 🌸', 'Ein Leckerli extra für dich! 🥕', 'Happy Birthday! 🐴'];
+async function renderBirthdays(horses, people) {
+  const box = $('#bdayBox'); if (!box || (!horses.length && !people.length)) return;
+  const y = new Date().getFullYear();
+  const { data } = await sb.from('greetings').select('*').eq('year', y);
+  if (!box.isConnected) return;
+  const gs = data || [];
+  const forT = (k, id) => gs.filter((g) => g[k] === id);
+  const list = (arr) => arr.length ? `<div style="margin-top:8px">${arr.map((g) => `<div class="small" style="margin-top:4px"><b>${esc(pname(g.from_user))}:</b> ${esc(g.message)}</div>`).join('')}</div>` : '';
+  const card = (inner) => `<div class="card" style="margin-top:14px;background:#fdf0c8;border-color:transparent;color:#4a3b12">${inner}</div>`;
+  const mineUnseen = [];
+  box.innerHTML = [
+    ...people.map((p) => { const arr = forT('to_user', p.id);
+      if (p.id === me.id) { mineUnseen.push(...arr.filter((g) => !g.seen)); return card(`<b style="font-size:18px">Alles Gute zum Geburtstag, ${esc(me.display_name)}! 🎂</b><div class="small">${arr.length ? `${arr.length} ${arr.length === 1 ? 'Glückwunsch' : 'Glückwünsche'} aus dem Stall:` : 'Der ganze Stall wünscht dir einen schönen Tag.'}</div>${list(arr)}`); }
+      const done = arr.some((g) => g.from_user === me.id);
+      return card(`<b>${esc(p.display_name)} hat heute Geburtstag! 🎂</b><div class="small">${arr.length ? `Schon ${arr.length} ${arr.length === 1 ? 'Glückwunsch' : 'Glückwünsche'}.` : 'Sei die Erste, die gratuliert!'}</div>
+        ${done ? '<div class="small" style="margin-top:8px"><b>Du hast gratuliert ✓</b></div>' : `<button class="btn sm" style="margin-top:10px" data-greet="u|${p.id}">Gratulieren 🎉</button>`}`); }),
+    ...horses.map((h) => { const arr = forT('to_horse', h.id), b = birthdayInfo(h);
+      if (h.owner_id === me.id) { mineUnseen.push(...arr.filter((g) => !g.seen)); return card(`<b style="font-size:18px">${esc(h.name)} hat heute Geburtstag! 🎂</b><div class="small">${b?.age > 0 ? `Wird ${b.age}. ` : ''}${arr.length ? `${arr.length} ${arr.length === 1 ? 'Glückwunsch' : 'Glückwünsche'} für ${esc(h.name)}:` : 'Ein Leckerli zur Feier?'}</div>${list(arr)}`); }
+      const done = arr.some((g) => g.from_user === me.id);
+      return card(`<b>${esc(h.name)} hat heute Geburtstag! 🎂</b><div class="small">${b?.age > 0 ? `Wird ${b.age}. ` : ''}${arr.length ? `Schon ${arr.length} ${arr.length === 1 ? 'Glückwunsch' : 'Glückwünsche'}.` : ''}</div>
+        ${done ? '<div class="small" style="margin-top:8px"><b>Du hast gratuliert ✓</b></div>' : `<button class="btn sm" style="margin-top:10px" data-greet="h|${h.id}">Gratulieren 🎉</button>`}`); }),
+  ].join('');
+  $$('[data-greet]', box).forEach((btn) => (btn.onclick = () => { const [k, id] = btn.dataset.greet.split('|'); greetForm(k === 'u' ? { to_user: id, name: pname(id) } : { to_horse: id, name: horse(id)?.name }); }));
+  // Konfetti beim Geburtstagskind: bei neuen Glückwünschen, sonst einmal pro Tag
+  const k = 'ponyhof.bday.' + today();
+  let shown = false; try { shown = !!sessionStorage.getItem(k); } catch { /* egal */ }
+  if (mineUnseen.length) {
+    celebrate('konfetti'); toast(`${[...new Set(mineUnseen.map((g) => pname(g.from_user)))].join(', ')} ${mineUnseen.length === 1 ? 'gratuliert' : 'gratulieren'}! 🎉`);
+    await sb.from('greetings').update({ seen: true }).in('id', mineUnseen.map((g) => g.id));
+  } else if (!shown && (people.length || horses.length)) celebrate(people.some((p) => p.id === me.id) || horses.some((h) => h.owner_id === me.id) ? 'konfetti' : 'regen');
+  try { sessionStorage.setItem(k, 1); } catch { /* egal */ }
+}
+function greetForm(t) {
+  sheet(`${t.name} gratulieren`, `<form id="gf5"><div class="chips" style="flex-wrap:wrap">${GREETS.map((g, i) => `<button type="button" class="chip" data-g="${i}">${esc(g)}</button>`).join('')}</div>
+    <div class="field" style="margin-top:12px"><label for="gm5">Dein Glückwunsch</label><textarea id="gm5" name="message" maxlength="300" required placeholder="Oder schreib etwas Eigenes …"></textarea></div>
+    <button class="btn block big">Konfetti schicken 🎉</button></form>`, (r, close) => {
+    $$('[data-g]', r).forEach((b) => (b.onclick = () => { $('#gm5', r).value = GREETS[+b.dataset.g]; }));
+    $('#gf5', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const message = $('#gm5', r).value.trim(); if (!message) return;
+      const { error } = await sb.from('greetings').insert({ to_user: t.to_user || null, to_horse: t.to_horse || null, message });
+      if (error) return toast(/duplicate|unique/i.test(error.message) ? 'Du hast schon gratuliert.' : error.message, true);
+      close(); celebrate('konfetti'); toast(`Dein Glückwunsch ist unterwegs zu ${t.name}!`); rerender();
+    };
+  });
+}
+
+/* ---------- Danke-Herzen ---------- */
+let sentThanks = new Set();
+async function loadSentThanks() { const { data } = await sb.from('thanks').select('kind, ref').eq('from_user', me.id); sentThanks = new Set((data || []).map((x) => x.kind + '|' + x.ref)); }
+const thankBtn = (kind, ref, to, label) => sentThanks.has(kind + '|' + ref) ? '<span class="tiny" style="color:var(--warn)">❤️ Danke gesagt</span>' : `<button class="btn ghost sm" style="min-height:30px;padding:2px 10px" data-thank="${kind}|${ref}|${to}" data-label="${esc(label || '')}">❤️ Danke</button>`;
+function bindThanks(root) {
+  $$('[data-thank]', root).forEach((b) => (b.onclick = async () => {
+    const [kind, ref, to_user] = b.dataset.thank.split('|');
+    const { error } = await sb.from('thanks').insert({ kind, ref, to_user, label: b.dataset.label || null });
+    if (error && !/duplicate|unique/i.test(error.message)) return toast(error.message, true);
+    sentThanks.add(kind + '|' + ref);
+    b.outerHTML = '<span class="tiny" style="color:var(--warn)">❤️ Danke gesagt</span>';
+    celebrate('herzen'); toast(`${pname(to_user)} bekommt dein Danke.`);
+  }));
+}
+async function renderKudos() {
+  const box = $('#kudosBox'); if (!box) return;
+  const t = today(), since = addDays(t, -3);
+  const [tasks, duties, inbox] = await Promise.all([
+    sb.from('tasks').select('id, title, done_by, done_at').eq('status', 'erledigt').gte('done_at', parse(since).toISOString()).order('done_at', { ascending: false }).limit(20),
+    sb.from('duty_assignments').select('slot_id, date, user_id').gte('date', since).lt('date', t),
+    sb.from('thanks').select('*').eq('to_user', me.id).eq('seen', false),
+    loadSentThanks(),
+  ]);
+  if (!box.isConnected) return;
+  const items = [
+    ...(duties.data || []).filter((d) => d.user_id !== me.id).map((d) => ({ kind: 'duty', ref: `${d.slot_id}|${d.date}`.replace('|', '_'), to: d.user_id, label: `${S.slots.find((x) => x.id === d.slot_id)?.label || 'Dienst'} am ${fmtDay(d.date)}`, when: d.date })),
+    ...(tasks.data || []).filter((x) => x.done_by && x.done_by !== me.id).map((x) => ({ kind: 'task', ref: x.id, to: x.done_by, label: x.title, when: dayOfTs(x.done_at) })),
+  ].sort((a, b) => b.when.localeCompare(a.when)).slice(0, 5);
+  box.innerHTML = items.length ? `<div class="sectionhead"><h2>Kürzlich erledigt</h2></div><div class="card"><div class="list">${items.map((x) => `<div class="row">${avatar(x.to, 1)}<span class="grow small"><b>${esc(pname(x.to))}</b> · ${esc(x.label)}</span>${thankBtn(x.kind, x.ref, x.to, x.label)}</div>`).join('')}</div></div>` : '';
+  bindThanks(box);
+  const got = inbox.data || [];
+  if (got.length) {
+    celebrate('herzen');
+    toast(`${[...new Set(got.map((x) => pname(x.from_user)))].join(', ')} ${got.length === 1 ? 'sagt' : 'sagen'} Danke ❤️`);
+    await sb.from('thanks').update({ seen: true }).in('id', got.map((x) => x.id));
+  }
+}
+
+/* ---------- Jahreszeiten-Effekte im Kopfbereich ---------- */
+const fxOn = () => { try { return localStorage.getItem('ponyhof.fx') !== 'off'; } catch { return true; } };
+function seasonFx() {
+  if (!fxOn() || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const hd = $('header.app'); if (!hd || hd.querySelector('canvas.fx')) return;
+  const mo = new Date().getMonth();
+  const kind = [11, 0, 1].includes(mo) ? 'schnee' : [2, 3, 4].includes(mo) ? 'blueten' : [8, 9, 10].includes(mo) ? 'laub' : 'sommer';
+  const c = document.createElement('canvas'); c.className = 'fx';
+  c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;border-radius:inherit;transition:opacity 1.5s';
+  hd.style.position = 'relative'; hd.style.overflow = 'hidden'; hd.prepend(c);
+  $$('.row', hd).forEach((x) => { x.style.position = 'relative'; x.style.zIndex = 1; });
+  const W = hd.clientWidth, H = hd.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+  c.width = W * dpr; c.height = H * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr);
+  const R = (a, b) => a + Math.random() * (b - a);
+  const cols = { schnee: ['#ffffff'], blueten: ['#ffd1dc', '#ffe4ec', '#ffffff'], laub: ['#d98c3a', '#c0612b', '#e3b448', '#9b4a1f'], sommer: ['#fff3a8', '#ffe066'] }[kind];
+  const ps = Array.from({ length: kind === 'schnee' ? 40 : 22 }, () => ({ x: R(0, W), y: R(-H, H), r: kind === 'schnee' ? R(1.2, 3) : R(3, 6), vy: kind === 'sommer' ? R(-.2, .2) : R(.3, 1), vx: R(-.3, .3), a: R(0, 6.3), va: R(-.03, .03), col: cols[Math.floor(Math.random() * cols.length)], ph: R(0, 6.3) }));
+  let t = 0; const t0 = performance.now();
+  const step = () => {
+    if (!c.isConnected) return;
+    const el = performance.now() - t0;
+    t++; g.clearRect(0, 0, W, H);
+    for (const p of ps) {
+      p.y += p.vy; p.x += p.vx + Math.sin((t + p.ph * 50) / 40) * .3; p.a += p.va;
+      if (p.y > H + 8) { p.y = -8; p.x = R(0, W); } if (p.x < -8) p.x = W + 8; if (p.x > W + 8) p.x = -8;
+      g.save(); g.translate(p.x, p.y); g.rotate(p.a); g.fillStyle = p.col;
+      if (kind === 'schnee') { g.globalAlpha = .85; g.beginPath(); g.arc(0, 0, p.r, 0, 6.3); g.fill(); }
+      else if (kind === 'sommer') { g.globalAlpha = .35 + .35 * Math.sin(t / 20 + p.ph); g.beginPath(); g.arc(0, 0, p.r * .6, 0, 6.3); g.fill(); if (p.y < 0 || p.y > H) p.vy *= -1; }
+      else if (kind === 'blueten') { g.globalAlpha = .9; for (let i = 0; i < 5; i++) { g.rotate(1.2566); g.beginPath(); g.ellipse(0, p.r * .55, p.r * .35, p.r * .55, 0, 0, 6.3); g.fill(); } }
+      else { g.globalAlpha = .9; g.beginPath(); g.ellipse(0, 0, p.r, p.r * .5, 0, 0, 6.3); g.fill(); }
+      g.restore();
+    }
+    if (el > 14000) c.style.opacity = '0';
+    if (el > 16000) { c.remove(); return; }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 /* ---------- Mein Pferd im Mittelpunkt ---------- */
 function myHorse() {
   if (!me || isGuest()) return null;
@@ -1991,6 +2149,7 @@ ROUTES.profil = async () => {
   <h2>Meine Daten</h2><form id="mf" class="card"><div class="field"><label for="mn">Name</label><input id="mn" name="display_name" required value="${esc(me.display_name)}"></div>
     <div class="field"><label for="mp">Telefon (für Notfälle, sehen alle im Stall)</label><input id="mp" name="phone" type="tel" value="${esc(me.phone || '')}"></div>
     <div class="field"><label for="mb">Geburtstag</label><input id="mb" name="birthday" type="date" value="${esc(me.birthday || '')}"><div class="hint">Die anderen sehen nur Tag und Monat und bekommen an deinem Geburtstag eine Erinnerung.</div></div><button class="btn">Speichern</button></form>
+  <label class="check" style="margin-top:14px"><input type="checkbox" id="fxToggle" ${fxOn() ? 'checked' : ''}> Jahreszeiten-Effekte auf der Startseite (Schnee, Blüten, Laub)</label>
   ${isGuest() ? '' : `<h2>Im Handy-Kalender anzeigen</h2><div class="card"><p style="margin-top:0">Termine, deine Dienste, deine Aufgaben und Abwesenheiten erscheinen automatisch in deinem Kalender und bleiben aktuell.</p>
     <a class="btn block" href="${esc(webcal)}">iPhone: Kalender abonnieren</a>
     <button class="btn light block" id="calCopy" style="margin-top:8px">Link kopieren (Google / Android)</button>
@@ -2000,6 +2159,7 @@ ROUTES.profil = async () => {
   <button class="btn ghost block" id="logout" style="margin-top:16px">Abmelden</button>
   <p class="hint" style="text-align:center">Ponyhof Manager</p>`;
   bindPushBox(view);
+  $('#fxToggle').onchange = (e) => { try { localStorage.setItem('ponyhof.fx', e.target.checked ? 'on' : 'off'); } catch { /* egal */ } toast(e.target.checked ? 'Effekte an.' : 'Effekte aus.'); };
   renderMyBadges(); $('#wrapBtn2')?.addEventListener('click', showWrapped);
   const setMe = async (row) => { await run(sb.from('profiles').update(row).eq('id', me.id)); await loadBase(); paintMe(); rerender(); };
   $$('[data-col]').forEach((b) => (b.onclick = () => setMe({ color: b.dataset.col })));

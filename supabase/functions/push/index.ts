@@ -184,6 +184,23 @@ async function onEvent(type: string, r: Record<string, any>, actor: string | nul
     const who = await nameOf(r.handled_by ?? actor);
     return send([r.reported_by], { title: "Repariert", body: `${r.title} ist erledigt (${who}). Danke!`, url: "#defekte", tag: `defect-${r.id}` });
   }
+  if (type === "greeting") {
+    const who = await nameOf(r.from_user);
+    if (r.to_user) return send([r.to_user].filter((id) => id !== r.from_user), { title: `${who} gratuliert dir! 🎉`, body: short(r.message), url: "#start", tag: `greet-${r.id}` });
+    const { data: h } = await db.from("horses").select("name, owner_id").eq("id", r.to_horse).maybeSingle();
+    if (!h) return 0;
+    return send([h.owner_id, ...(await guestsOf(r.to_horse))].filter((id) => id && id !== r.from_user), { title: `${who} gratuliert ${h.name}! 🎉`, body: short(r.message), url: "#start", tag: `greet-${r.id}` });
+  }
+  if (type === "thanks") {
+    const who = await nameOf(r.from_user);
+    return send([r.to_user], { title: `${who} sagt Danke ❤️`, body: r.label ? `Für: ${short(r.label, 80)}` : "Für deinen Einsatz im Stall.", url: "#start", tag: `thanks-${r.kind}-${r.ref}` });
+  }
+  if (type === "reaction") {
+    const { data: m } = await db.from("messages").select("sender_id, content").eq("id", r.message_id).maybeSingle();
+    if (!m || m.sender_id === r.user_id) return 0;
+    const who = await nameOf(r.user_id);
+    return send([m.sender_id], { title: `${who} hat reagiert ${r.emoji}`, body: short(m.content, 90), url: "#chat", tag: `react-${r.message_id}` });
+  }
   if (type === "event_join") {
     const { data: e } = await db.from("events").select("title, created_by").eq("id", r.event_id).maybeSingle();
     if (!e || e.created_by === r.user_id) return 0;
