@@ -1,6 +1,6 @@
 // Ponyhof Manager – Service Worker: App-Dateien zwischenspeichern und Push-Nachrichten anzeigen.
-const CACHE = 'ponyhof-v20';
-const FILES = ['./', 'index.html', 'app.js', 'config.js', 'vendor-supabase.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+const CACHE = 'ponyhof-v21';
+const FILES = ['./', 'index.html', 'app.js', 'config.js', 'vendor-supabase.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'fonts/nunito.woff2', 'fonts/fraunces.woff2'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

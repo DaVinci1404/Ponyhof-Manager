@@ -215,7 +215,7 @@ async function start() {
   if (!started) { started = true; listenRealtime(); window.addEventListener('hashchange', route); }
   route();
   refreshChatBadge();
-  refreshTaskBadge();
+  refreshTaskBadge(); refreshDutyBadge();
   syncPushSubscription();
 }
 sb.auth.onAuthStateChange((ev) => {
@@ -288,7 +288,7 @@ ROUTES.start = async () => {
   // Alle offenen Aufgaben, bei denen noch Leute fehlen (überfällige und baldige zuerst)
   const needPeople = tasks.filter((x) => x.self_signup && x.task_assignees.length < x.people_needed && !x.task_assignees.some((a) => a.user_id === me.id))
     .sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999'));
-  setTaskBadge(needPeople.length);
+  setTaskBadge(needPeople.length); refreshDutyBadge();
   const lastFeed = hof.find((x) => x.kind === 'futter'), lastMist = hof.find((x) => x.kind === 'mist');
   const absentToday = abs.filter((a) => a.start_date <= t);
   const pushBox = pushState();
@@ -456,6 +456,7 @@ ROUTES.dienste = async () => {
   const openSlots = slots.filter((s) => !isTaken(s));
   const myOpen = openSlots.filter((s) => !answered(me, s) && !iAmAway(s)).length;
   const taken = slots.filter((s) => asg.some((a) => a.slot_id === s.id && a.date === s.date)).length;
+  if (dutyWeek === 0) setDutyBadge(myOpen);
   const tabs = [0, 1, 2, 3].map((i) => { const f = addDays(nextFriday(), 7 * i); const d = parse(f); return `<button class="chip ${i === dutyWeek ? 'on' : ''}" data-w="${i}">${i === 0 ? 'Dieses' : i === 1 ? 'Nächstes' : `${d.getDate()}.${d.getMonth() + 1}.`}${i < 2 ? ' WE' : ''}</button>`; }).join('');
   const counts = Object.fromEntries(people.map((p) => [p.id, 0]));
   history.forEach((h) => { if (h.user_id in counts) counts[h.user_id]++; });
@@ -653,7 +654,7 @@ function bindTasks(root) {
 }
 ROUTES.aufgaben = async () => {
   await loadSentThanks();
-  refreshTaskBadge();
+  refreshTaskBadge(); refreshDutyBadge();
   head('Aufgaben', 'Wer macht was?');
   const all = await run(sb.from('tasks').select('*, task_assignees(user_id, permanent)').order('due_date', { nullsFirst: false }).order('created_at'));
   taskCache = all;
@@ -725,6 +726,25 @@ async function loadConvs() {
   return chatConvs;
 }
 function setTaskBadge(n) { const b = $('#taskBadge'); if (!b) return; b.hidden = !n; b.textContent = n > 9 ? '9+' : n; }
+function setDutyBadge(n) { const b = $('#dutyBadge'); if (!b) return; b.hidden = !n; b.textContent = n > 9 ? '9+' : n; }
+// Freie Dienste am kommenden Wochenende, bei denen meine Antwort fehlt (und ich nicht abwesend bin)
+async function refreshDutyBadge() {
+  if (!me || isGuest() || !S.slots) return;
+  const fri = nextFriday();
+  const slots = S.slots.filter((s) => s.active).map((s) => ({ ...s, date: addDays(fri, s.weekday - 5) }));
+  const dates = [...new Set(slots.map((s) => s.date))];
+  if (!dates.length) return setDutyBadge(0);
+  const [v, a, ab] = await Promise.all([
+    sb.from('duty_votes').select('slot_id, date, user_id').in('date', dates).eq('user_id', me.id),
+    sb.from('duty_assignments').select('slot_id, date, user_id').in('date', dates),
+    sb.from('absences').select('start_date, end_date').eq('user_id', me.id).lte('start_date', addDays(fri, 2)).gte('end_date', fri),
+  ]);
+  const votes = v.data || [], asg = a.data || [], abs = ab.data || [];
+  const n = slots.filter((s) => !asg.some((x) => x.slot_id === s.id && x.date === s.date)
+    && !votes.some((x) => x.slot_id === s.id && x.date === s.date)
+    && !abs.some((x) => x.start_date <= s.date && x.end_date >= s.date)).length;
+  setDutyBadge(n);
+}
 async function refreshTaskBadge() {
   if (!me || isGuest()) return;
   const { data } = await sb.from('tasks').select('self_signup, people_needed, task_assignees(user_id)').eq('status', 'offen').eq('self_signup', true);
@@ -824,12 +844,12 @@ function listenRealtime() {
   sb.channel('app')
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) => { if (!chatView.onMessage?.(p.new)) refreshChatBadge(); if (current === 'chat') rerender(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'help_requests' }, () => { if (current === 'start') rerender(); })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'duty_assignments' }, () => { if (current === 'dienste') rerender(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'duty_assignments' }, () => { refreshDutyBadge(); if (current === 'dienste') rerender(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'message_reactions' }, (p) => chatView.onReact?.(p.eventType, p.eventType === 'DELETE' ? p.old : p.new))
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'greetings' }, () => { if (current === 'start') rerender(); })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'thanks' }, (p) => { if (p.new.to_user === me?.id && current === 'start') renderKudos(); })
     .subscribe();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) { refreshChatBadge(); refreshTaskBadge(); if (['start', 'dienste', 'aufgaben'].includes(current)) rerender(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) { refreshChatBadge(); refreshTaskBadge(); refreshDutyBadge(); if (['start', 'dienste', 'aufgaben'].includes(current)) rerender(); } });
 }
 
 /* ---------- Mehr ---------- */
@@ -1688,8 +1708,8 @@ async function renderMyHorse(h) {
   ].filter(Boolean);
   box.innerHTML = `<div class="card" style="padding:0;overflow:hidden;margin-top:14px">
     <a href="#pferd/${h.id}" style="display:block;position:relative;height:190px;background:var(--light);color:#fff;text-decoration:none">
-      <div style="position:absolute;inset:0;display:grid;place-items:center;font-family:Georgia,serif;font-size:64px;color:var(--green)">${h.photo_path && S.photoUrls[h.photo_path] ? `<img src="${esc(S.photoUrls[h.photo_path])}" alt="" style="width:100%;height:100%;object-fit:cover">` : esc(h.name[0])}</div>
-      <div style="position:absolute;left:0;right:0;bottom:0;padding:28px 16px 12px;background:linear-gradient(transparent,rgba(0,0,0,.65))"><div style="font-family:Georgia,serif;font-size:28px">${esc(h.name)}</div><div class="small">${statusLine(h).replace(/class="tag"/g, 'class="tag" style="background:rgba(255,255,255,.85);color:#2f362d"') || 'Kein Status für heute'}</div></div></a>
+      <div style="position:absolute;inset:0;display:grid;place-items:center;font-family:var(--serif);font-size:64px;color:var(--green)">${h.photo_path && S.photoUrls[h.photo_path] ? `<img src="${esc(S.photoUrls[h.photo_path])}" alt="" style="width:100%;height:100%;object-fit:cover">` : esc(h.name[0])}</div>
+      <div style="position:absolute;left:0;right:0;bottom:0;padding:28px 16px 12px;background:linear-gradient(transparent,rgba(0,0,0,.65))"><div style="font-family:var(--serif);font-size:28px">${esc(h.name)}</div><div class="small">${statusLine(h).replace(/class="tag"/g, 'class="tag" style="background:rgba(255,255,255,.85);color:#2f362d"') || 'Kein Status für heute'}</div></div></a>
     <div style="padding:12px 16px 14px">${lines.map((l) => `<div class="small" style="margin:3px 0">${l}</div>`).join('') || '<div class="small muted">Für heute ist nichts geplant.</div>'}
       <div class="row wrap" style="margin-top:10px"><button class="btn light sm" id="mhStatus">Status ändern</button><button class="btn light sm" id="mhTrain">Heute trainiert</button></div></div></div>`;
   $('#mhStatus', box).onclick = () => statusForm(h);
@@ -1762,7 +1782,7 @@ function badgesOf(s) {
 function nextGoals(s) {
   return BADGES.map((b) => { const v = (s && s[b.key]) || 0; const nxt = b.tiers.find(([n]) => v < n); return nxt ? { name: nxt[1], left: nxt[0] - v, unit: b.unit, pct: v / nxt[0] } : null; }).filter(Boolean).sort((a, b) => b.pct - a.pct).slice(0, 3);
 }
-const medal = (b, big) => `<span title="${esc(b.name)}: ${esc(b.desc)}" style="display:inline-flex;flex-direction:column;align-items:center;gap:4px;width:${big ? 86 : 64}px;text-align:center"><span style="width:${big ? 52 : 40}px;height:${big ? 52 : 40}px;border-radius:50%;display:grid;place-items:center;background:${TIERCOL[b.tier]};color:#fff;font-family:Georgia,serif;font-size:${big ? 22 : 17}px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.15)">${b.icon}</span><span class="tiny" style="line-height:1.2">${esc(b.name)}</span></span>`;
+const medal = (b, big) => `<span title="${esc(b.name)}: ${esc(b.desc)}" style="display:inline-flex;flex-direction:column;align-items:center;gap:4px;width:${big ? 86 : 64}px;text-align:center"><span style="width:${big ? 52 : 40}px;height:${big ? 52 : 40}px;border-radius:50%;display:grid;place-items:center;background:${TIERCOL[b.tier]};color:#fff;font-family:var(--serif);font-size:${big ? 22 : 17}px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.15)">${b.icon}</span><span class="tiny" style="line-height:1.2">${esc(b.name)}</span></span>`;
 async function renderMyBadges() {
   const box = $('#myBadges'); if (!box) return;
   const st = await gatherStats(null), s = st[me.id], bs = badgesOf(s), goals = nextGoals(s);
@@ -1810,7 +1830,7 @@ async function showWrapped() {
   const bg = ['linear-gradient(160deg,#344b3b,#1d2a21)', 'linear-gradient(160deg,#80634c,#3d2c1f)', 'linear-gradient(160deg,#2f6f8f,#1b3442)', 'linear-gradient(160deg,#6a4c93,#2c1f3d)', 'linear-gradient(160deg,#b5462f,#4a1d14)', 'linear-gradient(160deg,#c08a2b,#4d3711)'];
   const big = (v) => `<div style="font-size:72px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums">${v}</div>`;
   const slides = [
-    `<div class="small" style="opacity:.8;letter-spacing:.08em">DEIN STALLJAHR ${y}</div><div style="font-family:Georgia,serif;font-size:40px;line-height:1.1;margin:14px 0">${esc(me.display_name)}${h ? ` &amp; ${esc(h.name)}` : ''}</div>${h && h.photo_path && S.photoUrls[h.photo_path] ? `<img src="${esc(S.photoUrls[h.photo_path])}" alt="" style="width:180px;height:180px;object-fit:cover;border-radius:50%;border:4px solid rgba(255,255,255,.6)">` : ''}<p style="opacity:.85">Tippe, um weiterzublättern.</p>`,
+    `<div class="small" style="opacity:.8;letter-spacing:.08em">DEIN STALLJAHR ${y}</div><div style="font-family:var(--serif);font-size:40px;line-height:1.1;margin:14px 0">${esc(me.display_name)}${h ? ` &amp; ${esc(h.name)}` : ''}</div>${h && h.photo_path && S.photoUrls[h.photo_path] ? `<img src="${esc(S.photoUrls[h.photo_path])}" alt="" style="width:180px;height:180px;object-fit:cover;border-radius:50%;border:4px solid rgba(255,255,255,.6)">` : ''}<p style="opacity:.85">Tippe, um weiterzublättern.</p>`,
     s.duties ? `<p>Du hast</p>${big(s.duties)}<p style="font-size:20px">Stalldienste gemacht.</p>${top(s.slotCount) ? `<p style="opacity:.85">Am häufigsten: ${esc(top(s.slotCount)[0])}${s.morning ? `, davon ${s.morning}× früh am Morgen` : ''}.</p>` : ''}` : '',
     s.tasks ? `<p>Du hast</p>${big(s.tasks)}<p style="font-size:20px">Aufgaben erledigt.</p>${top(s.taskCount) ? `<p style="opacity:.85">Deine Lieblingsaufgabe: ${esc(top(s.taskCount)[0])} (${top(s.taskCount)[1]}×)</p>` : ''}` : '',
     s.trainings ? `<p>${h ? esc(h.name) + ' und du' : 'Du'}: </p>${big(s.trainings)}<p style="font-size:20px">Trainingseinheiten${s.minutes ? `, zusammen ${Math.round(s.minutes / 60)} Stunden` : ''}.</p>${top(s.actCount) ? `<p style="opacity:.85">Am liebsten: ${esc(top(s.actCount)[0])}</p>` : ''}` : '',
@@ -1818,7 +1838,7 @@ async function showWrapped() {
     s.msgs ? `<p>Im Chat:</p>${big(s.msgs)}<p style="font-size:20px">Nachrichten von dir.</p><p style="opacity:.85">${s.msgs > 100 ? 'Der Stallfunk dankt!' : 'Kurz und knackig.'}</p>` : '',
     cost ? `<p>${esc(h.name)} hat dich dieses Jahr</p>${big(Math.round(cost).toLocaleString('de-DE') + ' €')}<p style="font-size:20px">gekostet.</p>${costTop ? `<p style="opacity:.85">Größter Posten: ${esc(COSTCAT[costTop[0]] || costTop[0])}. Und jeder Euro hat sich gelohnt.</p>` : ''}` : '',
     allB.length ? `<p>Deine Abzeichen</p><div style="display:flex;flex-wrap:wrap;gap:12px 6px;justify-content:center;margin:16px 0;color:#fff">${allB.map((b) => medal(b, true)).join('')}</div>` : '',
-    `<div style="font-family:Georgia,serif;font-size:34px;line-height:1.15">Danke für dein Stalljahr ${y}!</div><p style="font-size:18px;opacity:.9;margin-top:16px">Ohne dich wäre der Stall nur halb so schön.${h ? ` ${esc(h.name)} sagt: Mehr Leckerli ${y + 1}!` : ''}</p><button class="btn" id="wrapClose" style="margin-top:20px;background:#fff;color:#2f362d">Schließen</button>`,
+    `<div style="font-family:var(--serif);font-size:34px;line-height:1.15">Danke für dein Stalljahr ${y}!</div><p style="font-size:18px;opacity:.9;margin-top:16px">Ohne dich wäre der Stall nur halb so schön.${h ? ` ${esc(h.name)} sagt: Mehr Leckerli ${y + 1}!` : ''}</p><button class="btn" id="wrapClose" style="margin-top:20px;background:#fff;color:#2f362d">Schließen</button>`,
   ].filter(Boolean);
   const ov = document.createElement('div');
   ov.id = 'wrapOv';

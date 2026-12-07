@@ -9,6 +9,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ponyhof">
 <title>Ponyhof Manager</title>
+<link rel="preload" href="fonts/nunito.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -27,7 +29,7 @@
 [hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--cream);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
-h1,h2,h3{font-family:Georgia,"Times New Roman",serif;font-weight:normal;letter-spacing:-.01em;margin:0}
+h1,h2,h3{font-family:var(--serif);font-weight:normal;letter-spacing:-.01em;margin:0}
 h2{font-size:23px;margin:26px 0 12px}
 h3{font-size:18px}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -111,11 +113,11 @@ input[type=checkbox],input[type=radio]{width:22px;height:22px;min-height:0;accen
 /* Pferde */
 .horses{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .horse{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;text-decoration:none;color:var(--text)}
-.horse .pic{aspect-ratio:4/3;background:var(--light);display:grid;place-items:center;font-family:Georgia,serif;font-size:42px;color:var(--green)}
+.horse .pic{aspect-ratio:4/3;background:var(--light);display:grid;place-items:center;font-family:var(--serif);font-size:42px;color:var(--green)}
 .horse .pic img{width:100%;height:100%;object-fit:cover}
 .horse .t{padding:10px 12px}
-.horse .t b{font-family:Georgia,serif;font-weight:normal;font-size:18px;display:block}
-.hero{border-radius:20px;overflow:hidden;background:var(--light);aspect-ratio:16/10;display:grid;place-items:center;font-family:Georgia,serif;font-size:64px;color:var(--green);position:relative}
+.horse .t b{font-family:var(--serif);font-weight:normal;font-size:18px;display:block}
+.hero{border-radius:20px;overflow:hidden;background:var(--light);aspect-ratio:16/10;display:grid;place-items:center;font-family:var(--serif);font-size:64px;color:var(--green);position:relative}
 .hero img{width:100%;height:100%;object-fit:cover}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:15px}
 .kv dt{color:var(--muted)}.kv dd{margin:0}
@@ -198,6 +200,75 @@ input[type=checkbox],input[type=radio]{width:22px;height:22px;min-height:0;accen
 @media (prefers-color-scheme:dark){.login h1{color:#cfe0cc}}
 .login img{width:64px;height:64px;border-radius:16px}
 .loading{padding:40px 0;text-align:center;color:var(--muted)}
+
+/* ===== Glanz-Design ===== */
+@font-face{font-family:Nunito;src:url(fonts/nunito.woff2) format('woff2');font-weight:200 1000;font-display:swap}
+@font-face{font-family:Fraunces;src:url(fonts/fraunces.woff2) format('woff2');font-weight:100 900;font-display:swap}
+:root{
+  --sans:Nunito,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;--serif:Fraunces,Georgia,serif;--navh:80px;
+  --g-green:linear-gradient(180deg,#7c9c82 0%,#557560 48%,#3b5643 52%,#2e4434 100%);
+  --g-red:linear-gradient(180deg,#d9806a 0%,#c25a40 48%,#a8432b 52%,#933a24 100%);
+  --g-amber:linear-gradient(180deg,#e7bd6a 0%,#cf9a3a 48%,#b9832a 52%,#a87524 100%);
+  --g-grey:linear-gradient(180deg,#a5aaa1 0%,#8b9087 48%,#767b72 52%,#6c7168 100%);
+  --g-light:linear-gradient(180deg,#ffffff 0%,#f7f4ea 48%,#ebe5d3 52%,#f3efe3 100%);--g-lightline:#c9c1a9;--g-lighttext:#2f362d;
+  --g-card:linear-gradient(180deg,#ffffff 0%,#fbf9f2 100%);--g-cardline:#dcd5c0;--g-hi:rgba(255,255,255,.75);
+  --g-nav:linear-gradient(180deg,#ffffff 0%,#f6f3e9 50%,#ece7d7 51%,#f4f0e4 100%);--g-navline:#d3ccb6;
+  --g-shadow:0 6px 16px rgba(52,75,59,.10);--g-glow:0 0 0 3px rgba(130,148,124,.35),0 0 10px rgba(130,148,124,.45)}
+@media (prefers-color-scheme:dark){:root{
+  --g-light:linear-gradient(180deg,#3d4a40 0%,#323d35 48%,#28322b 52%,#2e3831 100%);--g-lightline:#4a574e;--g-lighttext:#e9ece4;
+  --g-card:linear-gradient(180deg,#242d27 0%,#1c231e 100%);--g-cardline:#334036;--g-hi:rgba(255,255,255,.06);
+  --g-nav:linear-gradient(180deg,#323d35 0%,#28322b 50%,#212a24 51%,#262f29 100%);--g-navline:#3d4a41;
+  --g-shadow:0 6px 16px rgba(0,0,0,.35)}}
+body{font-family:var(--sans);font-weight:500}
+h1,h2,h3{font-family:var(--serif);font-weight:500}
+b,strong{font-weight:800}
+/* Kopf mit Lichtschein */
+header.app{position:relative;overflow:hidden;background:linear-gradient(180deg,#4b6a53 0%,#344b3b 55%,#2a3d30 100%);box-shadow:inset 0 -1px 0 rgba(255,255,255,.12),0 4px 14px rgba(42,61,48,.28)}
+header.app::before{content:"";position:absolute;left:-15%;right:-15%;top:-130px;height:210px;border-radius:50%;background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.02));pointer-events:none}
+header.app .row{position:relative;z-index:1}
+header.app h1{text-shadow:0 1px 2px rgba(0,0,0,.3)}
+header.app p{font-weight:600}
+header.app .avatar{border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);width:44px;height:44px}
+/* Karten */
+.card,.tile,.horse,.weekend-mini a{background:var(--g-card);border-color:var(--g-cardline);box-shadow:inset 0 1px 0 var(--g-hi),var(--g-shadow)}
+.card.soft{background:var(--light);border-color:var(--g-cardline);box-shadow:inset 0 1px 0 var(--g-hi)}
+.card.alert{background:var(--warnbg);border-color:#e3bfae;box-shadow:inset 0 1px 0 var(--g-hi)}
+/* Knöpfe */
+.btn{border:1px solid #1f2e24;background:var(--g-green);color:#fff;font-weight:700;text-shadow:0 -1px 0 rgba(0,0,0,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 2px rgba(0,0,0,.2),0 2px 5px rgba(42,61,48,.3);transition:filter .12s,transform .12s}
+.btn:active,.chip:active,.seg button:active{filter:brightness(.92);transform:translateY(1px)}
+.btn.ghost,.btn.light{background:var(--g-light);border-color:var(--g-lightline);color:var(--g-lighttext);text-shadow:none;box-shadow:inset 0 1px 0 var(--g-hi),0 1px 3px rgba(47,54,45,.16)}
+.btn.warn{background:var(--g-red);border-color:#7a2a17}
+.chip{background:var(--g-light);border-color:var(--g-lightline);color:var(--g-lighttext);font-weight:700;box-shadow:inset 0 1px 0 var(--g-hi),0 1px 2px rgba(47,54,45,.12)}
+.chip.on{background:var(--g-green);border-color:#1f2e24;color:#fff;text-shadow:0 -1px 0 rgba(0,0,0,.3)}
+.seg{border-color:var(--g-lightline);box-shadow:0 1px 3px rgba(47,54,45,.14)}
+.seg button{background:var(--g-light);color:var(--g-lighttext);font-weight:700}
+.seg button+button{border-left-color:var(--g-lightline)}
+.seg button.on{color:#fff;text-shadow:0 -1px 0 rgba(0,0,0,.3)}
+.seg button.on.ja{background:var(--g-green)}.seg button.on.vielleicht{background:var(--g-amber)}.seg button.on.nein{background:var(--g-grey)}
+.tag{border:1px solid var(--g-cardline);font-weight:700}
+.task .cb{border-color:var(--sage);background:var(--g-card);box-shadow:inset 0 1px 2px rgba(0,0,0,.08)}
+.task .cb.done{background:var(--g-green);border-color:#1f2e24;box-shadow:inset 0 1px 0 rgba(255,255,255,.5)}
+/* Felder mit Leuchtrand */
+input,select,textarea{border-color:var(--g-cardline);box-shadow:inset 0 2px 3px rgba(47,54,45,.08)}
+input:focus,select:focus,textarea:focus{outline:none;border-color:#6f8f76;box-shadow:inset 0 2px 3px rgba(47,54,45,.08),var(--g-glow)}
+input[type=checkbox],input[type=radio]{box-shadow:none}
+/* Chat */
+.msg{background:var(--g-card);border-color:var(--g-cardline);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.msg.me{background:linear-gradient(180deg,#4f6f57 0%,#344b3b 100%);border-color:#2a3d30}
+/* Schwebende Menüleiste */
+nav.tabs{left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 8px);max-width:640px;margin:0 auto;border:1px solid var(--g-navline);border-radius:22px;background:var(--g-nav);backdrop-filter:none;padding:6px;gap:4px;box-shadow:inset 0 1px 0 var(--g-hi),0 8px 22px rgba(42,61,48,.2)}
+nav.tabs a{border-radius:16px;min-height:54px;font-weight:700;color:var(--muted);border:1px solid transparent}
+nav.tabs a.on{background:var(--g-green);border-color:#1f2e24;color:#fff;text-shadow:0 -1px 0 rgba(0,0,0,.3);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 2px 5px rgba(42,61,48,.3)}
+@media (prefers-color-scheme:dark){nav.tabs a.on{color:#fff}}
+/* Rote Zahlen: glänzende Punkte mit weißem Rand */
+.badge{top:1px;left:calc(50% + 4px);min-width:21px;height:21px;border-radius:11px;font-size:11.5px;font-weight:800;border:2px solid #fff;background:linear-gradient(180deg,#f08a72 0%,#d9492e 50%,#bd371f 100%);text-shadow:0 -1px 0 rgba(0,0,0,.25);box-shadow:0 2px 4px rgba(120,30,10,.4),inset 0 1px 0 rgba(255,255,255,.45);animation:badgepop .35s ease-out}
+@keyframes badgepop{0%{transform:scale(.4)}70%{transform:scale(1.15)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.badge{animation:none}}
+/* Blätter und Meldungen */
+.sheet{background:linear-gradient(180deg,var(--card) 0%,var(--cream) 140px)}
+.toast{border-radius:999px;padding:11px 18px;font-weight:700;background:linear-gradient(180deg,#4b6a53 0%,#344b3b 50%,#2a3d30 100%);color:#fff;border:1px solid #1f2e24;box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 8px 20px rgba(42,61,48,.35)}
+.toast.err{background:var(--g-red);border-color:#7a2a17}
+.login .box{box-shadow:0 20px 50px rgba(0,0,0,.3)}
 </style>
 </head>
 <body>
@@ -210,7 +281,7 @@ input[type=checkbox],input[type=radio]{width:22px;height:22px;min-height:0;accen
   <main id="view"><div class="loading">Lädt …</div></main>
   <nav class="tabs" id="tabs">
     <a href="#start" data-t="start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5h4v5"/></svg>Start</a>
-    <a href="#dienste" data-t="dienste"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="m9 15 2 2 4-4"/></svg>Dienste</a>
+    <a href="#dienste" data-t="dienste"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="m9 15 2 2 4-4"/></svg>Dienste<span class="badge" id="dutyBadge" hidden></span></a>
     <a href="#aufgaben" data-t="aufgaben"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/></svg>Aufgaben<span class="badge" id="taskBadge" hidden></span></a>
     <a href="#chat" data-t="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 5.5h16v11H9l-5 4z"/></svg>Chat<span class="badge" id="chatBadge" hidden></span></a>
     <a href="#mehr" data-t="mehr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>Mehr</a>
