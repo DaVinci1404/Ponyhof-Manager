@@ -1929,9 +1929,41 @@ function paddockUseForm(p) {
 async function renderHorseKoppel(h) {
   const el = $('#hKoppel'); if (!el) return;
   const t = today();
-  const [uses, pads] = await Promise.all([sb.from('paddock_use').select('*').eq('horse_id', h.id).lte('date_from', t).or(`date_to.is.null,date_to.gte.${t}`), sb.from('paddocks').select('id, name')]);
-  const us = uses.data || [];
-  el.innerHTML = us.length ? `Koppel heute: <b>${us.map((u) => `${esc((pads.data || []).find((p) => p.id === u.paddock_id)?.name || '')}</b> <span class="muted">${DT[u.daytime]}${u.note ? ' · ' + esc(u.note) : ''}</span>`).join(', <b>')}` : '';
+  const [uses, pads] = await Promise.all([sb.from('paddock_use').select('*').eq('horse_id', h.id).or(`date_to.is.null,date_to.gte.${t}`).order('date_from'), sb.from('paddocks').select('id, name, status').order('sort').order('name')]);
+  if (!el.isConnected) return;
+  const P = pads.data || [], all = uses.data || [];
+  const pn = (u) => esc(P.find((p) => p.id === u.paddock_id)?.name || 'Koppel');
+  const now = all.filter((u) => u.date_from <= t), later = all.filter((u) => u.date_from > t);
+  const canEdit = !isGuest();
+  const line = (u, soon) => `<div class="row" style="gap:8px;margin-top:4px"><span class="grow">${soon ? `Ab ${fmtDay(u.date_from)}: ` : 'Koppel heute: '}<b>${pn(u)}</b> <span class="muted">${DT[u.daytime]}${u.date_to ? ` · bis ${fmtDay(u.date_to)}` : ''}${u.note ? ' · ' + esc(u.note) : ''}</span></span>${canEdit ? `<button class="btn sm light" data-kend="${u.id}">${soon ? 'Löschen' : 'Beenden'}</button>` : ''}</div>`;
+  el.innerHTML = now.map((u) => line(u, false)).join('') + later.map((u) => line(u, true)).join('')
+    + (canEdit && P.length ? `<button class="btn sm light" id="kAdd" style="margin-top:8px">Koppel eintragen</button>` : '')
+    + (canEdit && !P.length ? `<p class="hint">Noch keine Koppeln angelegt. Das geht unter Mehr → Koppeln.</p>` : '');
+  $('#kAdd', el)?.addEventListener('click', () => horseKoppelForm(h, P));
+  $$('[data-kend]', el).forEach((b) => (b.onclick = async () => {
+    const u = all.find((x) => x.id === b.dataset.kend);
+    if (u.date_from >= t) await run(sb.from('paddock_use').delete().eq('id', u.id));
+    else await run(sb.from('paddock_use').update({ date_to: addDays(t, -1) }).eq('id', u.id));
+    toast(u.date_from >= t ? 'Gelöscht.' : 'Beendet.'); renderHorseKoppel(h);
+  }));
+}
+function horseKoppelForm(h, P) {
+  sheet(`${h.name}: Koppel eintragen`, `<form id="hk3"><div class="field"><label>Welche Koppel?</label><div class="chips" style="flex-wrap:wrap">${P.map((p, i) => `<label class="chip"><input type="radio" name="paddock" value="${p.id}" ${i === 0 ? 'checked' : ''} style="width:16px;height:16px"> ${esc(p.name)}${p.status && p.status !== 'frei' ? ` <span class="tag warn">${p.status === 'ruhe' ? 'Ruhephase' : 'gesperrt'}</span>` : ''}</label>`).join('')}</div></div>
+    <div class="field"><label>Wann am Tag?</label><div class="chips" style="flex-wrap:wrap">${Object.entries(DT).map(([k, v], i) => `<label class="chip"><input type="radio" name="daytime" value="${k}" ${i === 0 ? 'checked' : ''} style="width:16px;height:16px"> ${v}</label>`).join('')}</div></div>
+    <div class="field"><label>Wie lange?</label><div class="chips" style="flex-wrap:wrap"><label class="chip"><input type="radio" name="dur" value="heute" checked style="width:16px;height:16px"> Nur heute</label><label class="chip"><input type="radio" name="dur" value="offen" style="width:16px;height:16px"> Bis auf Weiteres</label><label class="chip"><input type="radio" name="dur" value="frei" style="width:16px;height:16px"> Zeitraum wählen</label></div></div>
+    <div class="grid2" id="hkDates" hidden><div class="field"><label for="hkf">Ab</label><input id="hkf" name="date_from" type="date" value="${today()}"></div><div class="field"><label for="hkt">Bis</label><input id="hkt" name="date_to" type="date"></div></div>
+    <div class="field"><label for="hkn">Notiz</label><input id="hkn" name="note" placeholder="z. B. mit Fabius, Fressbremse, 2 Stunden"></div>
+    <button class="btn block big">Eintragen</button></form>`, (r, close) => {
+    $$('[name=dur]', r).forEach((x) => (x.onchange = () => ($('#hkDates', r).hidden = $('[name=dur]:checked', r).value !== 'frei')));
+    $('#hk3', r).onsubmit = async (e) => {
+      e.preventDefault(); const f = formData(e.target); const d = $('[name=dur]:checked', r).value;
+      const from = d === 'frei' ? (f.date_from || today()) : today();
+      const to = d === 'heute' ? today() : d === 'frei' ? (f.date_to || null) : null;
+      if (to && to < from) return toast('„Bis“ liegt vor „Ab“.', true);
+      await run(sb.from('paddock_use').insert({ paddock_id: $('[name=paddock]:checked', r).value, horse_id: h.id, daytime: $('[name=daytime]:checked', r).value, date_from: from, date_to: to, note: f.note.trim() || null }));
+      close(); toast('Eingetragen.'); renderHorseKoppel(h);
+    };
+  });
 }
 
 /* ---------- Vorräte ---------- */
