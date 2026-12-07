@@ -358,7 +358,7 @@ ROUTES.start = async () => {
   bindTasks(view);
   bindPushBox(view);
 };
-const horseTile = (h) => `<a class="horse" href="#pferd/${h.id}"><div class="pic">${horseTilePic(h)}</div><div class="t"><b>${esc(h.name)}</b><span class="small muted">${esc(ownerName(h))}</span>${h.status_tags?.length ? `<div class="tiny" style="color:var(--green);margin-top:2px">${esc(h.status_tags.slice(0, 2).join(' · '))}</div>` : ''}${birthdayInfo(h)?.isToday ? '<div class="tiny" style="color:var(--warn)">hat heute Geburtstag!</div>' : ''}</div></a>`;
+const horseTile = (h) => `<a class="horse" href="#pferd/${h.id}"><div class="pic">${horseTilePic(h)}</div><div class="t"><b>${esc(h.name)}</b><span class="small muted">${esc(ownerName(h))}</span>${h.status_tags?.length || h.status_note ? `<div class="tiny" style="color:var(--green);margin-top:3px;font-weight:600">${esc((h.status_tags || []).join(' · '))}</div>${h.status_note ? `<div class="tiny" style="margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(h.status_note)}</div>` : ''}${h.status_at ? `<div class="tiny muted" style="margin-top:2px">${esc(pname(h.status_by))}, ${dayOfTs(h.status_at) === today() ? 'heute ' + fmtTime(h.status_at) : fmtDay(dayOfTs(h.status_at))}</div>` : ''}` : ''}${birthdayInfo(h)?.isToday ? '<div class="tiny" style="color:var(--warn)">hat heute Geburtstag!</div>' : ''}</div></a>`;
 
 function helpCard(r) {
   const h = horse(r.horse_id);
