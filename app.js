@@ -233,7 +233,7 @@ async function route() {
   const next = r + (arg ? '/' + arg : '');
   if (next !== current) $$('.sheet-bg').forEach((x) => x.remove());
   current = next;
-  const tab = { defekte: 'mehr', kalender: 'mehr', pferde: 'mehr', pferd: 'mehr', wuensche: 'mehr', hof: 'mehr', team: 'mehr', profil: 'mehr' }[r] || r;
+  const tab = { koppeln: 'mehr', abzeichen: 'mehr', jahr: 'mehr', defekte: 'mehr', kalender: 'mehr', pferde: 'mehr', pferd: 'mehr', wuensche: 'mehr', hof: 'mehr', team: 'mehr', profil: 'mehr' }[r] || r;
   $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.t === tab));
   try { await ROUTES[r](arg); } catch (e) { console.error(e); view.innerHTML = `<div class="card alert">Da ist etwas schiefgelaufen. Lade die App neu.<br><span class="tiny">${esc(e.message || '')}</span></div>`; }
 }
@@ -245,7 +245,8 @@ ROUTES.start = async () => {
   if (isGuest()) return guestStart();
   const t = today();
   const hour = new Date().getHours();
-  head(`${hour < 11 ? 'Guten Morgen' : hour < 18 ? 'Hallo' : 'Guten Abend'}, ${me.display_name}`, `${WD[isoWd(t)]}, ${parse(t).getDate()}. ${MON[parse(t).getMonth()]}`);
+  const myH = myHorse();
+  head(`${hour < 11 ? 'Guten Morgen' : hour < 18 ? 'Hallo' : 'Guten Abend'}, ${me.display_name}${myH ? ' & ' + myH.name : ''}`, `${WD[isoWd(t)]}, ${parse(t).getDate()}. ${MON[parse(t).getMonth()]}`);
   const fri = nextFriday();
   const wdates = [...new Set(S.slots.filter((s) => s.active).map((s) => addDays(fri, s.weekday - 5)))];
   const month = t.slice(0, 7);
@@ -294,6 +295,8 @@ ROUTES.start = async () => {
 
   view.innerHTML = `
   ${pushBox}
+  ${myH ? '<div id="myHorse"></div>' : ''}
+  ${[11, 0].includes(new Date().getMonth()) ? `<button class="card" id="wrapBtn" style="display:block;width:100%;text-align:left;margin-top:14px;cursor:pointer;color:#fff;border:0;background:linear-gradient(135deg,#344b3b,#80634c)"><b style="font-size:18px">Dein Stalljahr ${wrapYear()} ist da</b><div class="small" style="opacity:.85">Deine Dienste, Trainings und Abzeichen in einer Rückschau. Antippen!</div></button>` : ''}
   ${danger.map((d) => `<a href="#defekte" class="card" style="display:block;margin-top:14px;background:var(--warn);border-color:var(--warn);color:#fff;text-decoration:none"><b>Achtung: ${esc(d.title)}</b><div class="small">${esc(d.location)} · ${d.status === 'in_arbeit' ? 'wird gerade repariert' : 'noch nicht behoben'}</div></a>`).join('')}
   ${bdays.filter((x) => x.b.isToday).map((x) => `<a href="#pferd/${x.h.id}" class="card" style="display:block;margin-top:14px;background:#fdf0c8;border-color:transparent;color:#4a3b12;text-decoration:none"><b>${esc(x.h.name)} hat heute Geburtstag!</b><div class="small">${x.b.age > 0 ? `Wird ${x.b.age}. ` : ''}Ein Leckerli zur Feier?</div></a>`).join('')}
   ${pbdays.filter((x) => x.b.isToday).map((x) => `<a href="#chat" class="card" style="display:block;margin-top:14px;background:#fdf0c8;border-color:transparent;color:#4a3b12;text-decoration:none">${x.p.id === me.id ? `<b>Alles Gute zum Geburtstag, ${esc(me.display_name)}!</b><div class="small">Der ganze Stall wünscht dir einen schönen Tag.</div>` : `<b>${esc(x.p.display_name)} hat heute Geburtstag!</b><div class="small">Schreib ihr im Chat einen Gruß.</div>`}</a>`).join('')}
@@ -337,11 +340,15 @@ ROUTES.start = async () => {
     <div class="card" style="margin:0"><div class="small muted">Mist abgeholt</div><b>${lastMist ? ago(lastMist.date) : 'noch nie'}</b><div class="tiny muted">${lastMist ? fmtDay(lastMist.date) : ''}</div></div>
   </div>
 
+  <div id="supWarn"></div>
   <div class="sectionhead"><h2>Unsere Pferdebande</h2><a href="#pferde">Alle</a></div>
   ${bdays.filter((x) => !x.b.isToday).map((x) => `<p class="hint" style="margin-top:0">${esc(x.h.name)} hat ${x.b.inDays === 1 ? 'morgen' : `in ${x.b.inDays} Tagen`} Geburtstag.</p>`).join('')}
   <div class="horses">${S.horses.map(horseTile).join('')}</div>`;
 
   $('#helpBtn').onclick = helpSheet;
+  if (myH) renderMyHorse(myH);
+  renderSupWarn(); checkBadges();
+  $('#wrapBtn')?.addEventListener('click', showWrapped);
   [$('#allOpen'), $('#moreOpen')].forEach((a) => a?.addEventListener('click', () => { taskFilter = 'frei'; }));
   $('#defBtn').onclick = () => defectForm();
   $('#swapBtn').onclick = (e) => { e.preventDefault(); swapForm(contacts); };
@@ -806,6 +813,8 @@ ROUTES.mehr = async () => {
   view.innerHTML = `<div class="grid2" style="margin-top:14px">
     ${tile('#kalender', I.cal, 'Kalender', 'Termine & Abwesenheiten')}
     ${tile('#pferde', I.horse, 'Pferde', 'Fütterung & Training')}
+    ${tile('#koppeln', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 20h18M4 20V9M20 20V9M4 12h16M4 16h16"/></svg>', 'Koppeln & Weiden', 'Wer steht wo?')}
+    ${tile('#abzeichen', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><circle cx="12" cy="9" r="5.5"/><path d="m8.5 13.5-2 7 5.5-3 5.5 3-2-7"/></svg>', 'Abzeichen', 'Erfolge im Stall')}
     ${tile('#defekte', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 2.5 20h19z"/><path d="M12 10v4.5M12 17.2v.3" stroke-linecap="round"/></svg>', 'Defekt melden', 'Kaputt? Prüfen?')}
     ${tile('#wuensche', I.wish, 'Wunschliste', 'Was der Stall braucht')}
     ${tile('#hof', I.hof, 'Hof', isAdmin() ? 'Miete, Futter, Mist, To-dos' : 'Miete, Futter & Mist')}
@@ -1013,7 +1022,7 @@ ROUTES.pferd = async (id) => {
 
   ${showPrivate ? `<div class="card" style="margin-top:12px"><div class="row spread"><h3>Heute</h3><button class="btn light sm" id="stEdit">Status ändern</button></div>
     <div style="margin-top:8px">${statusLine(h) || '<span class="muted small">Kein Status gesetzt.</span>'}</div>
-    ${h.status_at ? `<div class="tiny muted" style="margin-top:6px">${esc(pname(h.status_by))}, ${dayOfTs(h.status_at) === today() ? 'heute ' + fmtTime(h.status_at) : fmtDay(dayOfTs(h.status_at))}</div>` : ''}</div>` : '<div style="margin-top:12px"></div>'}
+    ${h.status_at ? `<div class="tiny muted" style="margin-top:6px">${esc(pname(h.status_by))}, ${dayOfTs(h.status_at) === today() ? 'heute ' + fmtTime(h.status_at) : fmtDay(dayOfTs(h.status_at))}</div>` : ''}<div id="hKoppel" class="small" style="margin-top:6px"></div></div>` : '<div style="margin-top:12px"></div>'}
 
   <div class="card"><dl class="kv">
     <dt>Besitzer</dt><dd>${esc(owner ? owner.display_name : h.owner_name || '–')}${!owner && h.owner_name ? ' <span class="tag">noch ohne App</span>' : ''}${owner?.phone ? ` · <a href="tel:${esc(owner.phone)}">${esc(owner.phone)}</a>` : ''}</dd>
@@ -1044,6 +1053,7 @@ ROUTES.pferd = async (id) => {
     ${activeGuests.length && !(h.owner_id === me.id && false) ? `<button class="btn block" id="teamMsg" style="margin-top:10px">Nachricht an ${esc(activeGuests.map((g) => g.display_name).join(' und '))}${h.owner_id && h.owner_id !== me.id ? ` (${esc(pname(h.owner_id))} liest mit)` : ''}</button>` : ''}</div>` : ''}
 
   ${h.owner_id === me.id ? '<div id="costBox"></div>' : ''}
+  ${!guest ? '<div id="docBox"></div>' : ''}
 
   <h2>Fütterung</h2>
   <div class="card"><div class="hay">
@@ -1071,6 +1081,7 @@ ROUTES.pferd = async (id) => {
   $('#stEdit')?.addEventListener('click', () => statusForm(h));
   $('#teamMsg')?.addEventListener('click', () => openHorseChat(h.id));
   if ($('#costBox')) renderCosts(h);
+  renderDocs(h); renderHorseKoppel(h);
   $('#guestAdd')?.addEventListener('click', (e) => { e.preventDefault(); guestForm(h); });
   $$('[data-guest]').forEach((b) => (b.onclick = () => guestManage(gs.find((g) => g.id === b.dataset.guest))));
   if (canLog) {
@@ -1152,6 +1163,7 @@ async function renderCosts(h) {
   await genCostRec(h, recs.filter((r) => !r.stop_date || r.stop_date >= r.start_date));
   const since = iso(new Date(parse(today()).getFullYear(), parse(today()).getMonth() - 11, 1));
   const all = await run(sb.from('horse_costs').select('*').eq('horse_id', h.id).gte('date', since < costMonth + '-01' ? since : costMonth + '-01').order('date', { ascending: false }));
+  if (!box.isConnected) return; // Seite wurde inzwischen gewechselt
   const inMonth = (m) => all.filter((c) => c.date.startsWith(m));
   const sum = (xs) => xs.reduce((a, c) => a + +c.amount, 0);
   const cur = inMonth(costMonth), total = sum(cur);
@@ -1172,10 +1184,10 @@ async function renderCosts(h) {
     <div style="display:grid;grid-template-columns:repeat(12,1fr);gap:4px;margin-top:4px">${months.map((m) => `<span class="tiny muted" style="text-align:center">${MON[+m.slice(5) - 1].slice(0, 1)}</span>`).join('')}</div></div>
   ${recs.length ? `<div class="card soft"><b class="small">Feste monatliche Kosten</b>${recs.map((r) => `<div class="row" style="margin-top:6px"><span class="grow">${esc(COSTCAT[r.category] || r.category)}${r.note ? ` <span class="small muted">· ${esc(r.note)}</span>` : ''}<br><span class="tiny muted">jeden ${r.day}. ${r.stop_date ? `· beendet ${fmtDay(r.stop_date)}` : ''}</span></span><b>${eur(r.amount)}</b>${r.stop_date ? '' : `<button class="btn ghost sm" data-rstop="${r.id}">beenden</button>`}</div>`).join('')}</div>` : ''}`;
   const shift = (n) => { costMonth = iso(new Date(+costMonth.slice(0, 4), +costMonth.slice(5) - 1 + n, 1)).slice(0, 7); renderCosts(h); };
-  $('#cmPrev').onclick = () => shift(-1);
-  $('#cmNext').onclick = () => shift(1);
+  $('#cmPrev', box).onclick = () => shift(-1);
+  $('#cmNext', box).onclick = () => shift(1);
   $$('[data-cm]', box).forEach((b) => (b.onclick = () => { costMonth = b.dataset.cm; renderCosts(h); }));
-  $('#costAdd').onclick = (e) => { e.preventDefault(); costForm(h); };
+  $('#costAdd', box).onclick = (e) => { e.preventDefault(); costForm(h); };
   $$('[data-cdel2]', box).forEach((b) => (b.onclick = () => confirmSheet('Diesen Eintrag löschen?', 'Löschen', async () => { await run(sb.from('horse_costs').delete().eq('id', b.dataset.cdel2)); renderCosts(h); })));
   $$('[data-rstop]', box).forEach((b) => (b.onclick = () => confirmSheet('Feste Kosten beenden? Ab dem nächsten Monat werden sie nicht mehr eingetragen.', 'Beenden', async () => { await run(sb.from('horse_cost_rec').update({ stop_date: today() }).eq('id', b.dataset.rstop)); renderCosts(h); })));
 }
@@ -1486,6 +1498,324 @@ function defectForm() {
   });
 }
 
+/* ---------- Mein Pferd im Mittelpunkt ---------- */
+function myHorse() {
+  if (!me || isGuest()) return null;
+  const own = S.horses.filter((h) => h.owner_id === me.id);
+  return own.find((h) => h.id === me.avatar_horse_id) || own[0] || null;
+}
+async function renderMyHorse(h) {
+  const box = $('#myHorse'); if (!box) return;
+  const t = today(), nowIso = new Date().toISOString();
+  const [uses, pads, ev, hh, plan, chg, contacts] = await Promise.all([
+    sb.from('paddock_use').select('*').eq('horse_id', h.id).lte('date_from', t).or(`date_to.is.null,date_to.gte.${t}`),
+    sb.from('paddocks').select('id, name'),
+    sb.from('events').select('*').eq('horse_id', h.id).gte('starts_at', nowIso).order('starts_at').limit(1),
+    sb.from('horse_health').select('title, next_due').eq('horse_id', h.id).gte('next_due', t).order('next_due').limit(1),
+    sb.from('horse_care').select('*').eq('horse_id', h.id).eq('weekday', isoWd(t)),
+    sb.from('horse_care_changes').select('*').eq('horse_id', h.id).eq('date', t),
+    sb.from('horse_contacts').select('id, horse_id, user_id, name, role').eq('horse_id', h.id),
+  ]);
+  if (!box.isConnected) return; // Seite wurde inzwischen gewechselt
+  const care = [...(plan.data || []).filter((k) => !(chg.data || []).some((c) => c.daytime === k.daytime)), ...(chg.data || []).map((c) => ({ ...c, swapped: true }))]
+    .sort((a, b) => DAYTIMES.indexOf(a.daytime) - DAYTIMES.indexOf(b.daytime));
+  const e = (ev.data || [])[0], x = (hh.data || [])[0];
+  const lines = [
+    (uses.data || []).length ? `Koppel: <b>${(uses.data || []).map((u) => esc((pads.data || []).find((p) => p.id === u.paddock_id)?.name || '')).join(', ')}</b>` : '',
+    care.length ? care.map((k) => `${k.daytime}: <b>${esc(careWho(k, contacts.data || []).name)}</b>${k.swapped ? ' (getauscht)' : ''}`).join(' · ') : '',
+    e ? `Nächster Termin: <b>${esc(e.title)}</b>, ${fmtDay(dayOfTs(e.starts_at))}${e.all_day ? '' : ' ' + fmtTime(e.starts_at)}` : '',
+    x ? `${esc(x.title)} fällig ${fmtDay(x.next_due)}` : '',
+  ].filter(Boolean);
+  box.innerHTML = `<div class="card" style="padding:0;overflow:hidden;margin-top:14px">
+    <a href="#pferd/${h.id}" style="display:block;position:relative;height:190px;background:var(--light);color:#fff;text-decoration:none">
+      <div style="position:absolute;inset:0;display:grid;place-items:center;font-family:Georgia,serif;font-size:64px;color:var(--green)">${h.photo_path && S.photoUrls[h.photo_path] ? `<img src="${esc(S.photoUrls[h.photo_path])}" alt="" style="width:100%;height:100%;object-fit:cover">` : esc(h.name[0])}</div>
+      <div style="position:absolute;left:0;right:0;bottom:0;padding:28px 16px 12px;background:linear-gradient(transparent,rgba(0,0,0,.65))"><div style="font-family:Georgia,serif;font-size:28px">${esc(h.name)}</div><div class="small">${statusLine(h).replace(/class="tag"/g, 'class="tag" style="background:rgba(255,255,255,.85);color:#2f362d"') || 'Kein Status für heute'}</div></div></a>
+    <div style="padding:12px 16px 14px">${lines.map((l) => `<div class="small" style="margin:3px 0">${l}</div>`).join('') || '<div class="small muted">Für heute ist nichts geplant.</div>'}
+      <div class="row wrap" style="margin-top:10px"><button class="btn light sm" id="mhStatus">Status ändern</button><button class="btn light sm" id="mhTrain">Heute trainiert</button></div></div></div>`;
+  $('#mhStatus', box).onclick = () => statusForm(h);
+  $('#mhTrain', box).onclick = () => trainingForm(h, 'log');
+}
+async function renderSupWarn() {
+  const el = $('#supWarn'); if (!el) return;
+  const { data } = await sb.from('supplies').select('name, lasts_until, remind_days').not('lasts_until', 'is', null);
+  const t = today();
+  const low = (data || []).filter((x) => x.lasts_until && daysBetween(t, x.lasts_until) <= x.remind_days);
+  el.innerHTML = low.length ? `<a href="#hof" class="card alert" style="display:block;margin-top:12px;color:inherit;text-decoration:none">${low.map((x) => { const d = daysBetween(t, x.lasts_until); return `<b>${esc(x.name)}</b> ${d < 0 ? 'ist laut Schätzung aufgebraucht' : d === 0 ? 'reicht nur noch heute' : `reicht noch ca. ${d} ${d === 1 ? 'Tag' : 'Tage'}`}`; }).join('<br>')}<div class="small muted">Bestellen oder Schätzung aktualisieren</div></a>` : '';
+}
+
+/* ---------- Abzeichen ---------- */
+const BADGES = [
+  { key: 'duties', icon: 'D', tiers: [[1, 'Erster Dienst'], [10, 'Zuverlässig'], [25, 'Stall-Herz'], [50, 'Stall-Legende']], unit: 'Dienste' },
+  { key: 'morning', icon: 'M', tiers: [[3, 'Früher Vogel'], [10, 'Morgentau']], unit: 'Morgendienste' },
+  { key: 'tasks', icon: 'A', tiers: [[1, 'Anpacken'], [10, 'Fleißiges Pferdchen'], [30, 'Arbeitstier'], [75, 'Hofgeist']], unit: 'erledigte Aufgaben' },
+  { key: 'trainings', icon: 'T', tiers: [[10, 'Im Sattel'], [50, 'Trainingsfleiß'], [100, 'Profi'], [200, 'Olympia-reif']], unit: 'Trainingseinheiten' },
+  { key: 'helps', icon: 'H', tiers: [[1, 'Helfende Hand'], [5, 'Rettung in der Not'], [15, 'Engel des Stalls']], unit: 'übernommene Hilfe-Anfragen' },
+  { key: 'fixes', icon: 'R', tiers: [[1, 'Werkzeugkiste'], [5, 'Reparatur-Profi']], unit: 'reparierte Defekte' },
+  { key: 'hof', icon: 'B', tiers: [[1, 'Hofbuch'], [10, 'Hof-Profi']], unit: 'Hof-Einträge' },
+  { key: 'msgs', icon: 'C', tiers: [[50, 'Plaudertasche'], [250, 'Stallfunk']], unit: 'Chatnachrichten' },
+];
+const TIERCOL = ['#b0793f', '#9aa3ab', '#d4a72c', '#4f9a9c'];
+async function gatherStats(year) {
+  const t = today();
+  const [da, td, tl, hr, df, hl, ms] = await Promise.all([
+    sb.from('duty_assignments').select('user_id, date, slot_id').lte('date', t).limit(5000),
+    sb.from('tasks').select('done_by, title, done_at').eq('status', 'erledigt').limit(5000),
+    sb.from('training_log').select('author_id, date, activity, duration_min, horse_id').limit(5000),
+    sb.from('help_requests').select('taken_by, taken_at').eq('status', 'übernommen').limit(5000),
+    sb.from('defects').select('handled_by, resolved_at').eq('status', 'erledigt').limit(5000),
+    sb.from('hof_log').select('created_by, date').limit(5000),
+    sb.from('messages').select('sender_id, created_at').limit(10000),
+  ]);
+  const inYear = (d) => !year || String(d || '').startsWith(String(year));
+  const st = {};
+  const g = (id) => (st[id] ??= { duties: 0, morning: 0, tasks: 0, trainings: 0, helps: 0, fixes: 0, hof: 0, msgs: 0, minutes: 0, slotCount: {}, taskCount: {}, actCount: {} });
+  (da.data || []).filter((x) => inYear(x.date)).forEach((x) => { const s = g(x.user_id); s.duties++; const sl = S.slots.find((y) => y.id === x.slot_id); if (sl) { s.slotCount[sl.label] = (s.slotCount[sl.label] || 0) + 1; if (String(sl.start_time) < '12') s.morning++; } });
+  (td.data || []).filter((x) => x.done_by && inYear(x.done_at)).forEach((x) => { const s = g(x.done_by); s.tasks++; s.taskCount[x.title] = (s.taskCount[x.title] || 0) + 1; });
+  (tl.data || []).filter((x) => x.author_id && inYear(x.date) && x.activity !== 'Pause').forEach((x) => { const s = g(x.author_id); s.trainings++; s.minutes += x.duration_min || 0; s.actCount[x.activity] = (s.actCount[x.activity] || 0) + 1; });
+  (hr.data || []).filter((x) => x.taken_by && inYear(x.taken_at)).forEach((x) => g(x.taken_by).helps++);
+  (df.data || []).filter((x) => x.handled_by && inYear(x.resolved_at)).forEach((x) => g(x.handled_by).fixes++);
+  (hl.data || []).filter((x) => x.created_by && inYear(x.date)).forEach((x) => g(x.created_by).hof++);
+  (ms.data || []).filter((x) => inYear(x.created_at)).forEach((x) => g(x.sender_id).msgs++);
+  return st;
+}
+function badgesOf(s) {
+  const out = [];
+  if (!s) return out;
+  BADGES.forEach((b) => { b.tiers.forEach(([n, name], i) => { if ((s[b.key] || 0) >= n) out.push({ key: b.key + i, name, tier: i, icon: b.icon, desc: `${n} ${b.unit}` }); }); });
+  return out;
+}
+function nextGoals(s) {
+  return BADGES.map((b) => { const v = (s && s[b.key]) || 0; const nxt = b.tiers.find(([n]) => v < n); return nxt ? { name: nxt[1], left: nxt[0] - v, unit: b.unit, pct: v / nxt[0] } : null; }).filter(Boolean).sort((a, b) => b.pct - a.pct).slice(0, 3);
+}
+const medal = (b, big) => `<span title="${esc(b.name)}: ${esc(b.desc)}" style="display:inline-flex;flex-direction:column;align-items:center;gap:4px;width:${big ? 86 : 64}px;text-align:center"><span style="width:${big ? 52 : 40}px;height:${big ? 52 : 40}px;border-radius:50%;display:grid;place-items:center;background:${TIERCOL[b.tier]};color:#fff;font-family:Georgia,serif;font-size:${big ? 22 : 17}px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.15)">${b.icon}</span><span class="tiny" style="line-height:1.2">${esc(b.name)}</span></span>`;
+async function renderMyBadges() {
+  const box = $('#myBadges'); if (!box) return;
+  const st = await gatherStats(null), s = st[me.id], bs = badgesOf(s), goals = nextGoals(s);
+  box.innerHTML = `<h2>Meine Abzeichen</h2><div class="card">${bs.length ? `<div style="display:flex;flex-wrap:wrap;gap:12px 6px">${bs.map((b) => medal(b, true)).join('')}</div>` : '<p class="empty">Noch keine Abzeichen. Übernimm einen Dienst oder erledige eine Aufgabe!</p>'}
+    ${goals.length ? `<div style="margin-top:12px"><b class="small">Als Nächstes</b>${goals.map((g) => `<div style="margin-top:6px"><div class="row spread small"><span>${esc(g.name)}</span><span class="muted">noch ${g.left} ${esc(g.unit)}</span></div><div style="height:6px;background:var(--light);border-radius:3px"><div style="height:100%;width:${Math.round(g.pct * 100)}%;background:var(--green);border-radius:3px"></div></div></div>`).join('')}</div>` : ''}
+    <a href="#abzeichen" class="small" style="display:inline-block;margin-top:10px">Abzeichen der anderen ansehen</a></div>`;
+}
+async function checkBadges() {
+  try {
+    const st = await gatherStats(null), mine = badgesOf(st[me.id]).map((b) => b.key);
+    const k = 'ponyhof.abzeichen.' + me.id, seenRaw = localStorage.getItem(k);
+    localStorage.setItem(k, JSON.stringify(mine));
+    if (seenRaw == null) return;
+    const seen = JSON.parse(seenRaw), fresh = badgesOf(st[me.id]).filter((b) => !seen.includes(b.key));
+    if (fresh.length) { celebrate('regen'); toast(`Neues Abzeichen: ${fresh.map((b) => b.name).join(', ')}!`); }
+  } catch { /* egal */ }
+}
+ROUTES.abzeichen = async () => {
+  head('Abzeichen', 'Erfolge im Stall');
+  const st = await gatherStats(null);
+  const people = active().map((p) => ({ p, bs: badgesOf(st[p.id]) })).sort((a, b) => b.bs.length - a.bs.length);
+  view.innerHTML = `${people.map(({ p, bs }) => `<div class="card" style="margin-top:12px"><div class="row">${avatar(p.id)}<b class="grow">${esc(p.display_name)}</b><span class="small muted">${bs.length} ${bs.length === 1 ? 'Abzeichen' : 'Abzeichen'}</span></div>
+    ${bs.length ? `<div style="display:flex;flex-wrap:wrap;gap:10px 4px;margin-top:10px">${bs.map((b) => medal(b)).join('')}</div>` : '<p class="empty" style="margin:8px 0 0">Noch keine.</p>'}</div>`).join('')}
+  <details class="card"><summary class="small"><b>Welche Abzeichen gibt es?</b></summary>${BADGES.map((b) => `<div class="small" style="margin-top:8px"><b>${esc(b.unit)}:</b> ${b.tiers.map(([n, name], i) => `<span style="color:${TIERCOL[i]};font-weight:700">●</span> ${esc(name)} (${n})`).join(' · ')}</div>`).join('')}</details>`;
+};
+
+/* ---------- Stalljahr (Jahresauswertung) ---------- */
+const wrapYear = () => (new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : new Date().getFullYear());
+async function showWrapped() {
+  const y = wrapYear(), h = myHorse();
+  toast('Dein Stalljahr wird zusammengestellt …');
+  const [st, costs, parts] = await Promise.all([
+    gatherStats(y),
+    h ? sb.from('horse_costs').select('amount, category, date').eq('horse_id', h.id).gte('date', `${y}-01-01`).lte('date', `${y}-12-31`) : { data: [] },
+    sb.from('event_participants').select('created_at').eq('user_id', me.id),
+  ]);
+  const s = st[me.id] || { duties: 0, morning: 0, tasks: 0, trainings: 0, helps: 0, fixes: 0, hof: 0, msgs: 0, minutes: 0, slotCount: {}, taskCount: {}, actCount: {} };
+  const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0];
+  const cost = (costs.data || []).reduce((a, c) => a + +c.amount, 0);
+  const costTop = top((costs.data || []).reduce((o, c) => ((o[c.category] = (o[c.category] || 0) + +c.amount), o), {}));
+  const joined = (parts.data || []).filter((x) => String(x.created_at).startsWith(String(y))).length;
+  const allB = badgesOf((await gatherStats(null))[me.id]);
+  const bg = ['linear-gradient(160deg,#344b3b,#1d2a21)', 'linear-gradient(160deg,#80634c,#3d2c1f)', 'linear-gradient(160deg,#2f6f8f,#1b3442)', 'linear-gradient(160deg,#6a4c93,#2c1f3d)', 'linear-gradient(160deg,#b5462f,#4a1d14)', 'linear-gradient(160deg,#c08a2b,#4d3711)'];
+  const big = (v) => `<div style="font-size:72px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums">${v}</div>`;
+  const slides = [
+    `<div class="small" style="opacity:.8;letter-spacing:.08em">DEIN STALLJAHR ${y}</div><div style="font-family:Georgia,serif;font-size:40px;line-height:1.1;margin:14px 0">${esc(me.display_name)}${h ? ` &amp; ${esc(h.name)}` : ''}</div>${h && h.photo_path && S.photoUrls[h.photo_path] ? `<img src="${esc(S.photoUrls[h.photo_path])}" alt="" style="width:180px;height:180px;object-fit:cover;border-radius:50%;border:4px solid rgba(255,255,255,.6)">` : ''}<p style="opacity:.85">Tippe, um weiterzublättern.</p>`,
+    s.duties ? `<p>Du hast</p>${big(s.duties)}<p style="font-size:20px">Stalldienste gemacht.</p>${top(s.slotCount) ? `<p style="opacity:.85">Am häufigsten: ${esc(top(s.slotCount)[0])}${s.morning ? `, davon ${s.morning}× früh am Morgen` : ''}.</p>` : ''}` : '',
+    s.tasks ? `<p>Du hast</p>${big(s.tasks)}<p style="font-size:20px">Aufgaben erledigt.</p>${top(s.taskCount) ? `<p style="opacity:.85">Deine Lieblingsaufgabe: ${esc(top(s.taskCount)[0])} (${top(s.taskCount)[1]}×)</p>` : ''}` : '',
+    s.trainings ? `<p>${h ? esc(h.name) + ' und du' : 'Du'}: </p>${big(s.trainings)}<p style="font-size:20px">Trainingseinheiten${s.minutes ? `, zusammen ${Math.round(s.minutes / 60)} Stunden` : ''}.</p>${top(s.actCount) ? `<p style="opacity:.85">Am liebsten: ${esc(top(s.actCount)[0])}</p>` : ''}` : '',
+    s.helps || joined ? `${s.helps ? `<p>Du bist</p>${big(s.helps)}<p style="font-size:20px">Mal eingesprungen, als jemand Hilfe brauchte.</p>` : ''}${joined ? `<p style="opacity:.85">Und bei ${joined} ${joined === 1 ? 'Termin' : 'Terminen'} warst du dabei.</p>` : ''}` : '',
+    s.msgs ? `<p>Im Chat:</p>${big(s.msgs)}<p style="font-size:20px">Nachrichten von dir.</p><p style="opacity:.85">${s.msgs > 100 ? 'Der Stallfunk dankt!' : 'Kurz und knackig.'}</p>` : '',
+    cost ? `<p>${esc(h.name)} hat dich dieses Jahr</p>${big(Math.round(cost).toLocaleString('de-DE') + ' €')}<p style="font-size:20px">gekostet.</p>${costTop ? `<p style="opacity:.85">Größter Posten: ${esc(COSTCAT[costTop[0]] || costTop[0])}. Und jeder Euro hat sich gelohnt.</p>` : ''}` : '',
+    allB.length ? `<p>Deine Abzeichen</p><div style="display:flex;flex-wrap:wrap;gap:12px 6px;justify-content:center;margin:16px 0;color:#fff">${allB.map((b) => medal(b, true)).join('')}</div>` : '',
+    `<div style="font-family:Georgia,serif;font-size:34px;line-height:1.15">Danke für dein Stalljahr ${y}!</div><p style="font-size:18px;opacity:.9;margin-top:16px">Ohne dich wäre der Stall nur halb so schön.${h ? ` ${esc(h.name)} sagt: Mehr Leckerli ${y + 1}!` : ''}</p><button class="btn" id="wrapClose" style="margin-top:20px;background:#fff;color:#2f362d">Schließen</button>`,
+  ].filter(Boolean);
+  const ov = document.createElement('div');
+  ov.id = 'wrapOv';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:80;color:#fff;display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top) + 14px) 22px calc(env(safe-area-inset-bottom) + 22px);transition:background .4s';
+  document.body.append(ov);
+  let i = 0;
+  const paint = () => {
+    ov.style.background = bg[i % bg.length];
+    ov.innerHTML = `<div style="display:flex;gap:4px">${slides.map((_, j) => `<span style="flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,${j <= i ? .95 : .3})"></span>`).join('')}</div>
+      <button aria-label="Schließen" id="wrapX" style="align-self:flex-end;background:none;border:0;color:#fff;font-size:28px;min-height:44px;cursor:pointer">×</button>
+      <div style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;font-size:17px">${slides[i]}</div>`;
+    $('#wrapX', ov).onclick = (e) => { e.stopPropagation(); ov.remove(); };
+    $('#wrapClose', ov)?.addEventListener('click', (e) => { e.stopPropagation(); ov.remove(); });
+    if (i === slides.length - 1) celebrate('feuerwerk');
+  };
+  ov.onclick = (e) => { if (e.clientX < innerWidth / 3) i = Math.max(0, i - 1); else if (i < slides.length - 1) i++; else return; paint(); };
+  paint();
+}
+
+/* ---------- Koppeln & Weiden ---------- */
+const PKIND = { weide: 'Weide', paddock: 'Paddock', auslauf: 'Auslauf', sonstiges: 'Fläche' };
+const PSTAT = { frei: 'nutzbar', ruhe: 'Ruhepause', gesperrt: 'gesperrt' };
+const DT = { ganztags: 'ganztags', morgens: 'morgens', nachmittags: 'nachmittags', nachts: 'nachts' };
+const usesToday = (uses, t) => uses.filter((u) => u.date_from <= t && (!u.date_to || u.date_to >= t));
+ROUTES.koppeln = async () => {
+  head('Koppeln & Weiden', 'Wer steht wo?');
+  const t = today();
+  const [pads, uses] = await Promise.all([
+    run(sb.from('paddocks').select('*').order('sort').order('name')),
+    run(sb.from('paddock_use').select('*').or(`date_to.is.null,date_to.gte.${t}`).order('date_from')),
+  ]);
+  const now = usesToday(uses, t);
+  const nowhere = S.horses.filter((h) => !now.some((u) => u.horse_id === h.id));
+  view.innerHTML = `<div class="card" style="margin-top:14px"><b>Heute</b>
+    <div class="list" style="margin-top:6px">${S.horses.map((h) => { const us = now.filter((u) => u.horse_id === h.id); return `<div class="row"><span class="avatar sm" aria-hidden="true">${horseTilePic(h)}</span><b class="grow">${esc(h.name)}</b><span class="small ${us.length ? '' : 'muted'}">${us.length ? us.map((u) => `${esc(pads.find((p) => p.id === u.paddock_id)?.name || '')} <span class="muted">${DT[u.daytime]}</span>`).join(', ') : 'nicht eingeteilt'}</span></div>`; }).join('')}</div></div>
+  ${pads.map((p) => { const here = now.filter((u) => u.paddock_id === p.id), next = uses.filter((u) => u.paddock_id === p.id && u.date_from > t);
+    return `<div class="card"><div class="row spread"><h3>${esc(p.name)} <span class="tag">${PKIND[p.kind]}</span></h3><button class="tag ${p.status === 'frei' ? 'ok' : 'warn'}" data-pstat="${p.id}" style="border:0;cursor:pointer">${PSTAT[p.status]}</button></div>
+      ${p.status_note ? `<p class="small" style="margin:6px 0 0">${esc(p.status_note)}</p>` : ''}
+      <div class="list" style="margin-top:6px">${here.map((u) => `<div class="row"><span class="grow"><b>${esc(horse(u.horse_id)?.name || '')}</b> <span class="small muted">${DT[u.daytime]}${u.date_to ? ` · bis ${fmtDay(u.date_to)}` : ''}${u.note ? ` · ${esc(u.note)}` : ''}</span></span><button class="btn ghost sm" data-uend="${u.id}">runter</button></div>`).join('') || '<p class="empty">Gerade kein Pferd hier.</p>'}
+        ${next.map((u) => `<div class="small muted">ab ${fmtDay(u.date_from)}: ${esc(horse(u.horse_id)?.name || '')} (${DT[u.daytime]})${u.note ? ` · ${esc(u.note)}` : ''} <a href="#" data-udel="${u.id}">löschen</a></div>`).join('')}</div>
+      <div class="row wrap" style="margin-top:10px"><button class="btn light sm" data-padd="${p.id}" ${p.status === 'gesperrt' ? 'disabled' : ''}>Pferde einteilen</button>${isAdmin() ? `<button class="btn ghost sm" data-pedit="${p.id}">Bearbeiten</button>` : ''}</div></div>`; }).join('') || '<p class="empty">Noch keine Koppeln angelegt.</p>'}
+  ${isAdmin() ? '<button class="btn ghost block" id="padNew">Koppel / Weide anlegen</button>' : ''}
+  ${nowhere.length && pads.length ? `<p class="hint">Ohne Koppel heute: ${esc(nowhere.map((h) => h.name).join(', '))}</p>` : ''}`;
+  $$('[data-padd]').forEach((b) => (b.onclick = () => paddockUseForm(pads.find((p) => p.id === b.dataset.padd))));
+  $$('[data-pstat]').forEach((b) => (b.onclick = () => paddockStatusForm(pads.find((p) => p.id === b.dataset.pstat))));
+  $$('[data-pedit]').forEach((b) => (b.onclick = () => paddockForm(pads.find((p) => p.id === b.dataset.pedit))));
+  $('#padNew')?.addEventListener('click', () => paddockForm());
+  $$('[data-uend]').forEach((b) => (b.onclick = async () => {
+    const u = uses.find((x) => x.id === b.dataset.uend);
+    if (u.date_from >= t) await run(sb.from('paddock_use').delete().eq('id', u.id));
+    else await run(sb.from('paddock_use').update({ date_to: addDays(t, -1) }).eq('id', u.id));
+    toast(`${horse(u.horse_id)?.name || 'Pferd'} ist ausgetragen.`); rerender();
+  }));
+  $$('[data-udel]').forEach((a) => (a.onclick = async (e) => { e.preventDefault(); await run(sb.from('paddock_use').delete().eq('id', a.dataset.udel)); rerender(); }));
+};
+function paddockForm(p) {
+  const editing = !!p; p = p || { name: '', kind: 'weide' };
+  sheet(editing ? p.name : 'Neue Koppel / Weide', `<form id="pf3"><div class="field"><label for="pn3">Name</label><input id="pn3" name="name" required value="${esc(p.name)}" placeholder="z. B. Große Weide, Paddock hinten"></div>
+    <div class="field"><label for="pk3">Art</label><select id="pk3" name="kind">${Object.entries(PKIND).map(([k, v]) => `<option value="${k}" ${p.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <button class="btn block big">Speichern</button>${editing ? '<button type="button" class="btn ghost block" id="pdel3" style="margin-top:8px">Löschen</button>' : ''}</form>`, (r, close) => {
+    $('#pf3', r).onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); const row = { name: f.name.trim(), kind: f.kind };
+      if (editing) await run(sb.from('paddocks').update(row).eq('id', p.id)); else await run(sb.from('paddocks').insert(row)); close(); rerender(); };
+    $('#pdel3', r)?.addEventListener('click', () => { close(); confirmSheet(`„${p.name}“ mit allen Einteilungen löschen?`, 'Löschen', async () => { await run(sb.from('paddocks').delete().eq('id', p.id)); rerender(); }); });
+  });
+}
+function paddockStatusForm(p) {
+  sheet(p.name, `<form id="ps3"><div class="chips">${Object.entries(PSTAT).map(([k, v]) => `<label class="chip"><input type="radio" name="status" value="${k}" ${p.status === k ? 'checked' : ''} style="width:16px;height:16px"> ${v}</label>`).join('')}</div>
+    <div class="field" style="margin-top:12px"><label for="psn">Hinweis</label><input id="psn" name="status_note" value="${esc(p.status_note || '')}" placeholder="z. B. nass, nachgesät, Zaun kaputt"></div>
+    <button class="btn block big">Speichern</button></form>`, (r, close) => {
+    $('#ps3', r).onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); await run(sb.from('paddocks').update({ status: f.status, status_note: f.status_note.trim() || null }).eq('id', p.id)); close(); rerender(); };
+  });
+}
+function paddockUseForm(p) {
+  sheet(`${p.name}: Pferde einteilen`, `<form id="pu3"><div class="field"><label>Welche Pferde?</label><div class="chips" style="flex-wrap:wrap">${S.horses.map((h) => `<label class="chip"><input type="checkbox" name="horse" value="${h.id}" style="width:16px;height:16px"> ${esc(h.name)}</label>`).join('')}</div></div>
+    <div class="field"><label>Wann am Tag?</label><div class="chips" style="flex-wrap:wrap">${Object.entries(DT).map(([k, v], i) => `<label class="chip"><input type="radio" name="daytime" value="${k}" ${i === 0 ? 'checked' : ''} style="width:16px;height:16px"> ${v}</label>`).join('')}</div></div>
+    <div class="grid2"><div class="field"><label for="puf">Ab</label><input id="puf" name="date_from" type="date" value="${today()}"></div><div class="field"><label for="put">Bis (leer = bis auf Weiteres)</label><input id="put" name="date_to" type="date"></div></div>
+    <div class="field"><label for="pun">Notiz</label><input id="pun" name="note" placeholder="z. B. Anweiden 30 Minuten, mit Fressbremse"></div>
+    <button class="btn block big">Einteilen</button></form>`, (r, close) => {
+    $('#pu3', r).onsubmit = async (e) => {
+      e.preventDefault(); const f = formData(e.target); const hs = $$('[name=horse]:checked', r).map((c) => c.value);
+      if (!hs.length) return toast('Bitte mindestens ein Pferd wählen.', true);
+      if (f.date_to && f.date_to < f.date_from) return toast('„Bis“ liegt vor „Ab“.', true);
+      await run(sb.from('paddock_use').insert(hs.map((horse_id) => ({ paddock_id: p.id, horse_id, daytime: f.daytime, date_from: f.date_from || today(), date_to: f.date_to || null, note: f.note.trim() || null }))));
+      close(); toast('Eingeteilt.'); rerender();
+    };
+  });
+}
+async function renderHorseKoppel(h) {
+  const el = $('#hKoppel'); if (!el) return;
+  const t = today();
+  const [uses, pads] = await Promise.all([sb.from('paddock_use').select('*').eq('horse_id', h.id).lte('date_from', t).or(`date_to.is.null,date_to.gte.${t}`), sb.from('paddocks').select('id, name')]);
+  const us = uses.data || [];
+  el.innerHTML = us.length ? `Koppel heute: <b>${us.map((u) => `${esc((pads.data || []).find((p) => p.id === u.paddock_id)?.name || '')}</b> <span class="muted">${DT[u.daytime]}${u.note ? ' · ' + esc(u.note) : ''}</span>`).join(', <b>')}` : '';
+}
+
+/* ---------- Vorräte ---------- */
+async function renderSupplies() {
+  const box = $('#supBox'); if (!box) return;
+  const sup = await run(sb.from('supplies').select('*').order('sort').order('name'));
+  const t = today();
+  box.innerHTML = `<div class="card"><div class="row spread"><h3>Vorräte</h3>${isAdmin() ? '<a href="#" id="supNew" class="small">Hinzufügen</a>' : ''}</div>
+    <p class="small muted" style="margin:4px 0 8px">Schätzt einfach, wie lange es noch reicht. Die App erinnert alle rechtzeitig.</p>
+    <div class="list">${sup.map((x) => { const d = x.lasts_until ? daysBetween(t, x.lasts_until) : null; const warn = d != null && d <= x.remind_days;
+      return `<div class="row"><div class="grow"><b>${esc(x.name)}</b><div class="small ${warn ? '' : 'muted'}" ${warn ? 'style="color:var(--warn);font-weight:600"' : ''}>${d == null ? 'keine Schätzung' : d < 0 ? `aufgebraucht seit ${fmtDay(x.lasts_until)}?` : d === 0 ? 'reicht nur noch heute' : `reicht noch ca. ${d < 14 ? `${d} Tage` : `${Math.round(d / 7)} Wochen`} (bis ${fmtDay(x.lasts_until)})`}</div>
+        ${x.updated_at && x.lasts_until ? `<div class="tiny muted">geschätzt von ${esc(pname(x.updated_by))}, ${fmtDay(dayOfTs(x.updated_at))}${x.note ? ' · ' + esc(x.note) : ''}</div>` : ''}</div><button class="btn light sm" data-sup="${x.id}">Schätzen</button></div>`; }).join('') || '<p class="empty">Keine Vorräte angelegt.</p>'}</div></div>`;
+  $$('[data-sup]', box).forEach((b) => (b.onclick = () => supplyForm(sup.find((x) => x.id === b.dataset.sup))));
+  $('#supNew')?.addEventListener('click', (e) => { e.preventDefault(); sheet('Vorrat hinzufügen', `<form id="sn4"><div class="field"><label for="sn5">Name</label><input id="sn5" name="name" required placeholder="z. B. Kraftfutter Gemeinschaft"></div><button class="btn block big">Hinzufügen</button></form>`, (r, close) => {
+    $('#sn4', r).onsubmit = async (ev) => { ev.preventDefault(); await run(sb.from('supplies').insert({ name: formData(ev.target).name.trim(), sort: sup.length + 1 })); close(); renderSupplies(); };
+  }); });
+}
+function supplyForm(x) {
+  const opts = [['1 Woche', 7], ['2 Wochen', 14], ['3 Wochen', 21], ['1 Monat', 30], ['6 Wochen', 42], ['2 Monate', 60], ['3 Monate', 91]];
+  sheet(`${x.name}: Wie lange reicht es noch?`, `<form id="sf4"><div class="chips" style="flex-wrap:wrap">${opts.map(([l, d]) => `<button type="button" class="chip" data-d="${d}">${l}</button>`).join('')}</div>
+    <div class="field" style="margin-top:12px"><label for="su1">Reicht ungefähr bis</label><input id="su1" name="lasts_until" type="date" value="${esc(x.lasts_until || '')}"></div>
+    <div class="field"><label for="su2">Erinnern</label><select id="su2" name="remind_days">${[[3, '3 Tage vorher'], [7, '1 Woche vorher'], [14, '2 Wochen vorher'], [21, '3 Wochen vorher']].map(([d, l]) => `<option value="${d}" ${x.remind_days === d ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="field"><label for="su3">Notiz</label><input id="su3" name="note" value="${esc(x.note || '')}" placeholder="z. B. noch 4 Rundballen in der Scheune"></div>
+    <button class="btn block big">Speichern</button>${x.lasts_until ? '<button type="button" class="btn ghost block" id="su4" style="margin-top:8px">Schätzung löschen</button>' : ''}
+    <p class="hint">Alle bekommen um 18 Uhr eine Erinnerung, wenn es so weit ist, und noch einmal am letzten Tag.</p></form>`, (r, close) => {
+    $$('[data-d]', r).forEach((b) => (b.onclick = () => { $('#su1', r).value = addDays(today(), +b.dataset.d); $$('[data-d]', r).forEach((y) => y.classList.toggle('on', y === b)); }));
+    const save = async (row) => { await run(sb.from('supplies').update({ ...row, updated_by: me.id, updated_at: new Date().toISOString() }).eq('id', x.id)); close(); toast('Gespeichert.'); renderSupplies(); };
+    $('#sf4', r).onsubmit = (e) => { e.preventDefault(); const f = formData(e.target); if (!f.lasts_until) return toast('Bitte eine Dauer wählen.', true); save({ lasts_until: f.lasts_until, remind_days: +f.remind_days, note: f.note.trim() || null }); };
+    $('#su4', r)?.addEventListener('click', () => save({ lasts_until: null, note: null }));
+  });
+}
+
+/* ---------- Dokumente je Pferd ---------- */
+const DKIND = { equidenpass: 'Equidenpass', impfpass: 'Impfpass', versicherung: 'Versicherung', roentgen: 'Röntgen / Befund', befund: 'Tierarzt-Bericht', kaufvertrag: 'Kaufvertrag', sonstiges: 'Sonstiges' };
+async function renderDocs(h) {
+  const box = $('#docBox'); if (!box) return;
+  const canDoc = isAdmin() || h.owner_id === me.id;
+  const docs = await run(sb.from('horse_docs').select('*').eq('horse_id', h.id).order('created_at', { ascending: false }));
+  if (!canDoc && !docs.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="sectionhead"><h2>Dokumente</h2>${canDoc ? '<a href="#" id="docAdd">Hinzufügen</a>' : ''}</div>
+  <div class="card">${docs.length ? `<div class="list">${docs.map((d) => `<div class="row"><button class="grow" data-dopen="${d.id}" style="background:none;border:0;text-align:left;cursor:pointer;padding:0;color:inherit"><b>${esc(d.title)}</b><div class="small muted">${esc(DKIND[d.kind])} · ${d.mime === 'application/pdf' ? 'PDF' : 'Bild'}${d.size ? ` · ${Math.max(1, Math.round(d.size / 1024))} KB` : ''}${d.shared ? ' · für alle sichtbar' : ' · nur für dich'}</div></button>${canDoc ? `<button class="btn ghost sm" data-ddel2="${d.id}" aria-label="Löschen">×</button>` : ''}</div>`).join('')}</div>`
+    : '<p class="empty">Hier kannst du Equidenpass, Impfpass, Versicherungsschein oder Befunde ablegen, als Foto oder PDF.</p>'}</div>`;
+  $('#docAdd')?.addEventListener('click', (e) => { e.preventDefault(); docForm(h); });
+  $$('[data-dopen]', box).forEach((b) => (b.onclick = async () => {
+    const d = docs.find((x) => x.id === b.dataset.dopen);
+    const { data, error } = await sb.storage.from('dokumente').createSignedUrl(d.path, 600);
+    if (error) return toast('Das Dokument konnte nicht geöffnet werden.', true);
+    window.open(data.signedUrl, '_blank', 'noopener');
+  }));
+  $$('[data-ddel2]', box).forEach((b) => (b.onclick = () => confirmSheet('Dokument löschen?', 'Löschen', async () => {
+    const d = docs.find((x) => x.id === b.dataset.ddel2);
+    await sb.storage.from('dokumente').remove([d.path]); await run(sb.from('horse_docs').delete().eq('id', d.id)); renderDocs(h);
+  })));
+}
+function docForm(h) {
+  sheet(`Dokument für ${h.name}`, `<form id="df4"><label class="btn light block" for="dfile" id="dfl">Datei oder Foto auswählen</label><input type="file" id="dfile" accept="application/pdf,image/*" hidden>
+    <div class="field" style="margin-top:12px"><label for="dt4">Titel</label><input id="dt4" name="title" required placeholder="z. B. Impfpass 2026"></div>
+    <div class="field"><label for="dk4">Art</label><select id="dk4" name="kind">${Object.entries(DKIND).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+    <label class="check"><input type="checkbox" name="shared"> Für alle im Stall sichtbar (z. B. für den Notfall)</label>
+    <button class="btn block big" style="margin-top:10px">Hochladen</button><p class="hint">PDF oder Foto, bis 10 MB. Ohne Häkchen sieht nur ihr als Besitzerin und die Admin das Dokument.</p></form>`, (r, close) => {
+    let file = null;
+    $('#dfile', r).onchange = (e) => { file = e.target.files[0]; if (file) { $('#dfl', r).textContent = file.name; if (!$('#dt4', r).value) $('#dt4', r).value = file.name.replace(/\.[^.]+$/, ''); } };
+    $('#df4', r).onsubmit = async (e) => {
+      e.preventDefault(); const f = formData(e.target);
+      if (!file) return toast('Bitte eine Datei auswählen.', true);
+      let blob = file, mime = file.type || 'application/pdf';
+      if (mime.startsWith('image/') && file.size > 1500000) {
+        const img = await createImageBitmap(file).catch(() => null);
+        if (img) { const sc = Math.min(1, 2200 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85)); mime = 'image/jpeg'; }
+      }
+      if (blob.size > 10485760) return toast('Die Datei ist größer als 10 MB.', true);
+      const ext = mime === 'application/pdf' ? 'pdf' : mime === 'image/png' ? 'png' : 'jpg';
+      const path = `${h.id}/${Date.now()}.${ext}`;
+      toast('Wird hochgeladen …');
+      await run(sb.storage.from('dokumente').upload(path, blob, { contentType: mime }));
+      await run(sb.from('horse_docs').insert({ horse_id: h.id, title: f.title.trim(), kind: f.kind, path, mime, size: blob.size, shared: !!f.shared }));
+      close(); toast('Dokument gespeichert.'); renderDocs(h);
+    };
+  });
+}
+
 /* ---------- Wunschliste ---------- */
 ROUTES.wuensche = async () => {
   head('Wunschliste', 'Was der Stall braucht');
@@ -1533,12 +1863,12 @@ ROUTES.hof = async () => {
   const box = (title, s, kind) => `<div class="card"><div class="row spread"><h3>${title}</h3><button class="btn sm" data-add="${kind}">Eintragen</button></div>
     ${s.last ? `<p style="margin:8px 0 0"><b>${ago(s.last.date)}</b> <span class="muted">(${fmtDay(s.last.date)})</span><br><span class="small">${esc([s.last.title, s.last.amount, s.last.supplier].filter(Boolean).join(' · '))}${s.last.cost ? ` · ${(+s.last.cost).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' })}` : ''}</span></p>
     ${s.avg ? `<p class="small muted" style="margin:6px 0 0">Im Schnitt alle ${s.avg} Tage. Nächstes Mal etwa ${fmtDay(s.next, 1)}${s.next < today() ? ' <b style="color:var(--warn)">(überfällig)</b>' : ''}.</p>` : ''}` : '<p class="empty">Noch nichts eingetragen.</p>'}</div>`;
-  view.innerHTML = `<div style="margin-top:14px">${rentBox}${box('Futterbestellung', F, 'futter')}${box('Mistabholung', M, 'mist')}</div>
+  view.innerHTML = `<div style="margin-top:14px"><div id="supBox"></div>${rentBox}${box('Futterbestellung', F, 'futter')}${box('Mistabholung', M, 'mist')}</div>
     <div class="sectionhead"><h2>Hof-To-dos</h2><a href="#" id="hofTask">Neu</a></div>
     <div class="card"><div class="list">${tasks.map(taskRow).join('') || '<p class="empty">Keine offenen Hof-Aufgaben.</p>'}</div></div>
     <h2>Verlauf</h2><div class="card"><div class="list">${log.slice(0, 30).map((x) => `<div class="row top"><span class="tag">${{ futter: 'Futter', mist: 'Mist', sonstiges: 'Sonstiges' }[x.kind]}</span><div class="grow"><b>${esc(x.title)}</b>${x.amount ? ` · ${esc(x.amount)}` : ''}<div class="small muted">${fmtDay(x.date)}${x.supplier ? ' · ' + esc(x.supplier) : ''}${x.cost ? ' · ' + (+x.cost).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' }) : ''}</div>${x.notes ? `<div class="small">${esc(x.notes)}</div>` : ''}</div>${isAdmin() || x.created_by === me.id ? `<button class="btn ghost sm" data-hdel="${x.id}" aria-label="Löschen">×</button>` : ''}</div>`).join('') || '<p class="empty">Noch leer.</p>'}</div></div>
     <button class="btn ghost block" data-add="sonstiges">Sonstiges eintragen (z. B. Reparatur)</button>`;
-  bindTasks(view);
+  bindTasks(view); renderSupplies();
   $('#rPrev')?.addEventListener('click', () => { rentMonth = iso(new Date(rm.getFullYear(), rm.getMonth() - 1, 1)).slice(0, 7); rerender(); });
   $('#rNext')?.addEventListener('click', () => { rentMonth = iso(new Date(rm.getFullYear(), rm.getMonth() + 1, 1)).slice(0, 7); rerender(); });
   $$('[data-rent]').forEach((c) => (c.onchange = async () => {
@@ -1637,6 +1967,8 @@ ROUTES.profil = async () => {
     ${S.horses.filter((h) => h.owner_id === me.id && h.photo_path).map((h) => `<button class="btn light block" data-avh="${h.id}">Foto von ${esc(h.name)} verwenden</button>`).join('')}
     <label class="btn light block" for="avf" style="color:var(--green)">Eigenes Bild hochladen</label><input type="file" id="avf" accept="image/*" hidden>
     ${me.avatar_path || me.avatar_horse_id ? '<button class="btn ghost block" id="avClr">Bild entfernen (nur Initialen)</button>' : ''}</div></div>
+  <div id="myBadges"></div>
+  <button class="btn light block" id="wrapBtn2" style="margin-top:12px">Mein Stalljahr ${wrapYear()} ansehen</button>
   <h2>Meine Daten</h2><form id="mf" class="card"><div class="field"><label for="mn">Name</label><input id="mn" name="display_name" required value="${esc(me.display_name)}"></div>
     <div class="field"><label for="mp">Telefon (für Notfälle, sehen alle im Stall)</label><input id="mp" name="phone" type="tel" value="${esc(me.phone || '')}"></div>
     <div class="field"><label for="mb">Geburtstag</label><input id="mb" name="birthday" type="date" value="${esc(me.birthday || '')}"><div class="hint">Die anderen sehen nur Tag und Monat und bekommen an deinem Geburtstag eine Erinnerung.</div></div><button class="btn">Speichern</button></form>
@@ -1649,6 +1981,7 @@ ROUTES.profil = async () => {
   <button class="btn ghost block" id="logout" style="margin-top:16px">Abmelden</button>
   <p class="hint" style="text-align:center">Ponyhof Manager</p>`;
   bindPushBox(view);
+  renderMyBadges(); $('#wrapBtn2').onclick = showWrapped;
   const setMe = async (row) => { await run(sb.from('profiles').update(row).eq('id', me.id)); await loadBase(); paintMe(); rerender(); };
   $$('[data-col]').forEach((b) => (b.onclick = () => setMe({ color: b.dataset.col })));
   $$('[data-avh]').forEach((b) => (b.onclick = () => setMe({ avatar_horse_id: b.dataset.avh, avatar_path: null })));

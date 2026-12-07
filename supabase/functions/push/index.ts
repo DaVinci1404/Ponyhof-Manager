@@ -316,6 +316,20 @@ async function reminders(force: boolean) {
     const ids = (t.task_assignees as { user_id: string }[]).map((a) => a.user_id);
     out.tasks += await send(ids, { title: "Morgen fällig", body: t.title, url: "#aufgaben", tag: `task-${t.id}` });
   }
+  // Vorräte: Erinnerung, wenn die Schätzung bald endet
+  {
+    const { data: sup } = await db.from("supplies").select("name, lasts_until, remind_days").not("lasts_until", "is", null);
+    out.supplies = 0;
+    for (const x of sup ?? []) {
+      const days = Math.round((new Date(x.lasts_until + "T12:00:00Z").getTime() - new Date(now.date + "T12:00:00Z").getTime()) / 864e5);
+      if (days !== x.remind_days && days !== 0) continue;
+      out.supplies += await send(members.map((m) => m.id), {
+        title: `${x.name} wird knapp`,
+        body: days === 0 ? `Laut Schätzung reicht ${x.name} nur noch bis heute. Ist schon bestellt?` : `${x.name} reicht laut Schätzung noch ca. ${days} ${days === 1 ? "Tag" : "Tage"} (bis ${deDate(x.lasts_until)}). Zeit zum Bestellen?`,
+        url: "#hof", tag: `supply-${x.name}`,
+      });
+    }
+  }
   // Termine morgen
   const from = new Date(tomorrow + "T00:00:00Z"); from.setUTCHours(from.getUTCHours() - 2);
   const to = new Date(tomorrow + "T23:59:59Z");

@@ -19,6 +19,11 @@ Stallverwaltung für unsere Selbstversorger-Gemeinschaft, als App für den Handy
 - **Feier-Animationen** beim Abhaken von Aufgaben (Feuerwerk, Raketen, Hufeisen- und Karotten-Regen).
 - **Hof**: Stallmiete abhaken, Futterbestellungen, Mistabholung, Hof-To-dos.
 - **Wunschliste** für Anschaffungen.
+- **Koppeln & Weiden**: wer steht wann wo, Status (nutzbar, Ruhepause, gesperrt).
+- **Vorräte**: Schätzung „reicht bis“ für Heu, Stroh usw. mit Erinnerung an alle.
+- **Dokumente je Pferd**: PDFs/Fotos, privat oder für alle sichtbar.
+- **Kosten je Pferd** (nur Besitzerin), **Abzeichen** und **Stalljahr-Rückblick**.
+- **Mein Pferd** groß auf der Startseite.
 - **Gastzugänge** (z. B. Pflegebeteiligung): bis zu 2 je Pferd, angelegt von Besitzerin oder Admin. Gäste sehen ihr Pferd
   (Training eintragen, Status setzen), für den Notfall Fütterung und Kontakte aller Pferde, Hilfe-Anfragen zu ihrem Pferd
   und den Pferde-Team-Chat (Gäste + Besitzerin + wer schreibt).
