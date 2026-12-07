@@ -1043,6 +1043,8 @@ ROUTES.pferd = async (id) => {
     : `<p class="empty">${canManageGuests ? 'Für Pflegebeteiligungen: bis zu 2 Gäste mit eigenem Login. Sie sehen dieses Pferd, tragen Training ein, setzen den Status und bekommen Hilfe-Anfragen und Nachrichten zu diesem Pferd.' : 'Keine Gäste.'}</p>`}
     ${activeGuests.length && !(h.owner_id === me.id && false) ? `<button class="btn block" id="teamMsg" style="margin-top:10px">Nachricht an ${esc(activeGuests.map((g) => g.display_name).join(' und '))}${h.owner_id && h.owner_id !== me.id ? ` (${esc(pname(h.owner_id))} liest mit)` : ''}</button>` : ''}</div>` : ''}
 
+  ${h.owner_id === me.id ? '<div id="costBox"></div>' : ''}
+
   <h2>Fütterung</h2>
   <div class="card"><div class="hay">
     <div><b>${fmtNum(h.hay_morning)}</b><span>Heu morgens</span></div><div><b>${fmtNum(h.hay_noon)}</b><span>mittags</span></div><div><b>${fmtNum(h.hay_evening)}</b><span>abends</span></div><div style="background:var(--green);color:#fff"><b>${total ? fmtNum(total) : '–'}</b><span style="color:#dfe6da">kg / Tag</span></div></div>
@@ -1068,6 +1070,7 @@ ROUTES.pferd = async (id) => {
   $('#hTask')?.addEventListener('click', () => taskForm(null, { category: 'pferd' }));
   $('#stEdit')?.addEventListener('click', () => statusForm(h));
   $('#teamMsg')?.addEventListener('click', () => openHorseChat(h.id));
+  if ($('#costBox')) renderCosts(h);
   $('#guestAdd')?.addEventListener('click', (e) => { e.preventDefault(); guestForm(h); });
   $$('[data-guest]').forEach((b) => (b.onclick = () => guestManage(gs.find((g) => g.id === b.dataset.guest))));
   if (canLog) {
@@ -1121,6 +1124,78 @@ function guestManage(g) {
     <p class="hint">${g.active ? 'Gesperrte Gäste können sich nicht mehr anmelden. Der Platz wird frei für einen neuen Gast.' : 'Pro Pferd sind höchstens 2 Gäste gleichzeitig freigeschaltet.'}</p>`, (r, close) => {
     $('#gpr', r).onclick = async () => { const pw = genPw(); await adminCall({ action: 'reset_password', user_id: g.id, password: pw }); close(); sheet('Neues Passwort', `<p>Das neue Startpasswort für ${esc(g.display_name)}:</p><p style="font-size:24px;font-weight:700">${esc(pw)}</p>`); await loadBase(); rerender(); };
     $('#gact', r).onclick = async () => { await adminCall({ action: 'set_active', user_id: g.id, active: !g.active }); close(); toast(g.active ? 'Gesperrt.' : 'Freigeschaltet.'); await loadBase(); rerender(); };
+  });
+}
+/* ---------- Kosten je Pferd (nur Besitzerin) ---------- */
+const COSTCAT = { kraftfutter: 'Kraftfutter', heu: 'Heu', einstreu: 'Stroh & Einstreu', tierarzt: 'Tierarzt', hufschmied: 'Hufschmied', ausruestung: 'Ausrüstung', versicherung: 'Versicherung', stallmiete: 'Stallmiete', training: 'Training & Unterricht', sonstiges: 'Sonstiges' };
+const eur = (v) => (+v).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+const eur0 = (v) => (+v).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+let costMonth = null;
+// Feste monatliche Kosten bis heute anlegen (doppelte verhindert die Datenbank)
+async function genCostRec(h, recs) {
+  const rows = [], t = today();
+  for (const r of recs) {
+    let d = parse(r.start_date.slice(0, 8) + '01');
+    for (let i = 0; i < 120; i++) {
+      const date = iso(new Date(d.getFullYear(), d.getMonth(), r.day));
+      if (date > t || (r.stop_date && date > r.stop_date)) break;
+      if (date >= r.start_date) rows.push({ horse_id: h.id, date, category: r.category, amount: r.amount, note: r.note, rec_id: r.id });
+      d = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    }
+  }
+  if (rows.length) await sb.from('horse_costs').upsert(rows, { onConflict: 'rec_id,date', ignoreDuplicates: true });
+}
+async function renderCosts(h) {
+  const box = $('#costBox');
+  if (!costMonth) costMonth = today().slice(0, 7);
+  const recs = await run(sb.from('horse_cost_rec').select('*').eq('horse_id', h.id).order('created_at'));
+  await genCostRec(h, recs.filter((r) => !r.stop_date || r.stop_date >= r.start_date));
+  const since = iso(new Date(parse(today()).getFullYear(), parse(today()).getMonth() - 11, 1));
+  const all = await run(sb.from('horse_costs').select('*').eq('horse_id', h.id).gte('date', since < costMonth + '-01' ? since : costMonth + '-01').order('date', { ascending: false }));
+  const inMonth = (m) => all.filter((c) => c.date.startsWith(m));
+  const sum = (xs) => xs.reduce((a, c) => a + +c.amount, 0);
+  const cur = inMonth(costMonth), total = sum(cur);
+  const pm = iso(new Date(+costMonth.slice(0, 4), +costMonth.slice(5) - 2, 1)).slice(0, 7), prev = sum(inMonth(pm));
+  const byCat = Object.entries(cur.reduce((o, c) => ((o[c.category] = (o[c.category] || 0) + +c.amount), o), {})).sort((a, b) => b[1] - a[1]);
+  const months = Array.from({ length: 12 }, (_, i) => iso(new Date(parse(today()).getFullYear(), parse(today()).getMonth() - 11 + i, 1)).slice(0, 7));
+  const msum = months.map((m) => sum(inMonth(m))), maxM = Math.max(1, ...msum);
+  const filled = msum.filter((v) => v > 0), avg = filled.length ? filled.reduce((a, b) => a + b, 0) / filled.length : 0;
+  const mlabel = (m) => `${MON[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
+  box.innerHTML = `<div class="sectionhead"><h2>Kosten</h2><a href="#" id="costAdd">Eintragen</a></div>
+  <div class="card"><div class="row spread"><button class="btn ghost sm" id="cmPrev" aria-label="Voriger Monat">‹</button><b>${mlabel(costMonth)}</b><button class="btn ghost sm" id="cmNext" aria-label="Nächster Monat" ${costMonth >= today().slice(0, 7) ? 'disabled' : ''}>›</button></div>
+    <div style="text-align:center;margin:10px 0 4px"><div style="font-size:34px;font-weight:700;font-variant-numeric:tabular-nums">${eur(total)}</div>
+      <div class="small muted">${prev ? `${total >= prev ? '+' : '−'}${eur0(Math.abs(total - prev))} zum Vormonat` : 'nur du siehst diese Zahlen'}</div></div>
+    ${byCat.length ? `<div style="margin-top:10px">${byCat.map(([k, v]) => `<div style="margin:6px 0"><div class="row spread small"><span>${esc(COSTCAT[k] || k)}</span><b style="font-variant-numeric:tabular-nums">${eur(v)}</b></div><div style="height:8px;background:var(--light);border-radius:4px"><div style="height:100%;width:${(v / total) * 100}%;background:var(--green);border-radius:4px"></div></div></div>`).join('')}</div>` : '<p class="empty" style="text-align:center">In diesem Monat ist noch nichts eingetragen.</p>'}
+    <details style="margin-top:10px"><summary class="small">Einzelne Einträge (${cur.length})</summary><div class="list">${cur.map((c) => `<div class="row"><div class="grow"><b>${esc(COSTCAT[c.category] || c.category)}</b> <span class="small muted">${fmtDay(c.date)}${c.rec_id ? ' · monatlich' : ''}</span>${c.note ? `<div class="small">${esc(c.note)}</div>` : ''}</div><b style="font-variant-numeric:tabular-nums">${eur(c.amount)}</b><button class="btn ghost sm" data-cdel2="${c.id}" aria-label="Löschen">×</button></div>`).join('') || '<p class="empty">Keine.</p>'}</div></details></div>
+  <div class="card"><b class="small">Letzte 12 Monate</b>${avg ? `<span class="small muted"> · Ø ${eur0(avg)} pro Monat</span>` : ''}
+    <div style="display:grid;grid-template-columns:repeat(12,1fr);gap:4px;align-items:end;height:90px;margin-top:10px">${months.map((m, i) => `<button data-cm="${m}" title="${mlabel(m)}: ${eur(msum[i])}" aria-label="${mlabel(m)}: ${eur(msum[i])}" style="height:${Math.max(3, (msum[i] / maxM) * 100)}%;background:${m === costMonth ? 'var(--green)' : 'var(--sage)'};opacity:${msum[i] ? 1 : 0.35};border:0;border-radius:3px 3px 0 0;padding:0;cursor:pointer;min-height:0"></button>`).join('')}</div>
+    <div style="display:grid;grid-template-columns:repeat(12,1fr);gap:4px;margin-top:4px">${months.map((m) => `<span class="tiny muted" style="text-align:center">${MON[+m.slice(5) - 1].slice(0, 1)}</span>`).join('')}</div></div>
+  ${recs.length ? `<div class="card soft"><b class="small">Feste monatliche Kosten</b>${recs.map((r) => `<div class="row" style="margin-top:6px"><span class="grow">${esc(COSTCAT[r.category] || r.category)}${r.note ? ` <span class="small muted">· ${esc(r.note)}</span>` : ''}<br><span class="tiny muted">jeden ${r.day}. ${r.stop_date ? `· beendet ${fmtDay(r.stop_date)}` : ''}</span></span><b>${eur(r.amount)}</b>${r.stop_date ? '' : `<button class="btn ghost sm" data-rstop="${r.id}">beenden</button>`}</div>`).join('')}</div>` : ''}`;
+  const shift = (n) => { costMonth = iso(new Date(+costMonth.slice(0, 4), +costMonth.slice(5) - 1 + n, 1)).slice(0, 7); renderCosts(h); };
+  $('#cmPrev').onclick = () => shift(-1);
+  $('#cmNext').onclick = () => shift(1);
+  $$('[data-cm]', box).forEach((b) => (b.onclick = () => { costMonth = b.dataset.cm; renderCosts(h); }));
+  $('#costAdd').onclick = (e) => { e.preventDefault(); costForm(h); };
+  $$('[data-cdel2]', box).forEach((b) => (b.onclick = () => confirmSheet('Diesen Eintrag löschen?', 'Löschen', async () => { await run(sb.from('horse_costs').delete().eq('id', b.dataset.cdel2)); renderCosts(h); })));
+  $$('[data-rstop]', box).forEach((b) => (b.onclick = () => confirmSheet('Feste Kosten beenden? Ab dem nächsten Monat werden sie nicht mehr eingetragen.', 'Beenden', async () => { await run(sb.from('horse_cost_rec').update({ stop_date: today() }).eq('id', b.dataset.rstop)); renderCosts(h); })));
+}
+function costForm(h) {
+  sheet(`Kosten für ${h.name}`, `<form id="cf3">
+    <div class="field"><label>Wofür?</label><div class="chips" style="flex-wrap:wrap">${Object.entries(COSTCAT).map(([k, v], i) => `<label class="chip"><input type="radio" name="category" value="${k}" ${i === 0 ? 'checked' : ''} style="width:16px;height:16px"> ${v}</label>`).join('')}</div></div>
+    <div class="grid2"><div class="field"><label for="ca">Betrag €</label><input id="ca" name="amount" inputmode="decimal" required placeholder="z. B. 38,90"></div>
+    <div class="field"><label for="cd">Datum</label><input id="cd" name="date" type="date" value="${today()}"></div></div>
+    <div class="field"><label for="cn3">Notiz (optional)</label><input id="cn3" name="note" placeholder="z. B. 2 Sack Müsli, Raiffeisen"></div>
+    <label class="check"><input type="checkbox" name="monthly"> Jeden Monat (z. B. Stallmiete, Versicherung)</label>
+    <button class="btn block big" style="margin-top:10px">Speichern</button></form>`, (r, close) => {
+    $('#cf3', r).onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target), amount = num(f.amount);
+      if (!(amount > 0)) return toast('Bitte einen Betrag eingeben.', true);
+      const date = f.date || today();
+      if (f.monthly) await run(sb.from('horse_cost_rec').insert({ horse_id: h.id, category: f.category, amount, note: f.note.trim() || null, day: Math.min(28, +date.slice(8)), start_date: date }));
+      else await run(sb.from('horse_costs').insert({ horse_id: h.id, category: f.category, amount, note: f.note.trim() || null, date }));
+      close(); costMonth = date.slice(0, 7); toast(f.monthly ? 'Gespeichert. Wird jetzt jeden Monat eingetragen.' : 'Gespeichert.'); renderCosts(h);
+    };
   });
 }
 function statusForm(h) {
