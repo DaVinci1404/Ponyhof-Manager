@@ -269,6 +269,14 @@ nav.tabs a.on{background:var(--g-green);border-color:#1f2e24;color:#fff;text-sha
 .toast{border-radius:999px;padding:11px 18px;font-weight:700;background:linear-gradient(180deg,#4b6a53 0%,#344b3b 50%,#2a3d30 100%);color:#fff;border:1px solid #1f2e24;box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 8px 20px rgba(42,61,48,.35)}
 .toast.err{background:var(--g-red);border-color:#7a2a17}
 .login .box{box-shadow:0 20px 50px rgba(0,0,0,.3)}
+
+/* Abzeichen-Verleihung */
+.award-medal{width:116px;height:116px;margin:4px auto 0;border-radius:50%;display:grid;place-items:center;position:relative;overflow:hidden;background:radial-gradient(circle at 35% 28%,rgba(255,255,255,.7) 0,rgba(255,255,255,0) 42%),var(--mc);border:4px solid #fff;box-shadow:0 0 0 2px var(--mc),0 10px 26px rgba(0,0,0,.3),inset 0 -6px 0 rgba(0,0,0,.18);animation:medalin .7s cubic-bezier(.2,1.4,.4,1)}
+.award-medal span{font-family:var(--serif);font-size:52px;color:#fff;text-shadow:0 2px 3px rgba(0,0,0,.35)}
+.award-medal::after{content:"";position:absolute;inset:-20%;background:linear-gradient(105deg,transparent 40%,rgba(255,255,255,.75) 50%,transparent 60%);transform:translateX(-120%);animation:medalshine 2.6s 0.7s ease-in-out infinite}
+@keyframes medalin{0%{transform:scale(.2) rotate(-25deg);opacity:0}100%{transform:scale(1) rotate(0);opacity:1}}
+@keyframes medalshine{0%{transform:translateX(-120%)}45%,100%{transform:translateX(120%)}}
+@media (prefers-reduced-motion:reduce){.award-medal,.award-medal::after{animation:none}}
 </style>
 </head>
 <body>

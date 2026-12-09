@@ -490,7 +490,7 @@ ROUTES.dienste = async () => {
     const cur = asg.find((a) => a.slot_id === slot_id && a.date === date);
     if (b.dataset.a === 'ja' && !cur) {
       const { error } = await sb.from('duty_assignments').insert({ slot_id, date, user_id: me.id });
-      if (!error) setTimeout(checkBadges, 1500);
+      if (!error) setTimeout(() => checkBadges(true), 1500);
       toast(error ? 'Jemand anderes war schneller. Dein Ja ist als Einspringen gespeichert.' : 'Eingetragen. Du machst diesen Dienst. Danke!', !!error);
     } else if (b.dataset.a !== 'ja' && cur?.user_id === me.id) {
       await run(sb.from('duty_assignments').delete().eq('slot_id', slot_id).eq('date', date));
@@ -641,7 +641,7 @@ function bindTasks(root) {
     const done = !b.classList.contains('done');
     await run(sb.rpc('task_set_done', { tid: b.dataset.done, done }));
     if (done) {
-      celebrate(); setTimeout(checkBadges, 1500);
+      celebrate(); setTimeout(() => checkBadges(true), 1500);
       const cheer = ['Stark gemacht!', 'Danke dir!', 'Erledigt. Die Ponys sind stolz auf dich.', 'Wieder eins weniger!', 'Läuft bei dir!'];
       toast(cheer[Math.floor(Math.random() * cheer.length)] + (t && t.recurrence !== 'none' ? (t.self_signup && !t.task_assignees.some((a) => a.user_id === me.id && a.permanent) ? ' Die nächste Runde ist jetzt frei für andere.' : ' Die nächste ist schon angelegt.') : ''));
     }
@@ -849,7 +849,7 @@ function listenRealtime() {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'greetings' }, () => { if (current === 'start') rerender(); })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'thanks' }, (p) => { if (p.new.to_user === me?.id && current === 'start') renderKudos(); })
     .subscribe();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) { refreshChatBadge(); refreshTaskBadge(); refreshDutyBadge(); if (['start', 'dienste', 'aufgaben'].includes(current)) rerender(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && me) { checkBadges(); refreshChatBadge(); refreshTaskBadge(); refreshDutyBadge(); if (['start', 'dienste', 'aufgaben'].includes(current)) rerender(); } });
 }
 
 /* ---------- Mehr ---------- */
@@ -1481,7 +1481,7 @@ function trainingForm(h, mode) {
       if (plan) row.weekday = +f.weekday; else row.date = f.date || today();
       await run(sb.from(plan ? 'training_plan' : 'training_log').insert(row));
       close(); toast('Gespeichert.'); rerender();
-      if (!plan) setTimeout(checkBadges, 1500);
+      if (!plan) setTimeout(() => checkBadges(true), 1500);
     };
   });
 }
@@ -1773,16 +1773,19 @@ async function gatherStats(year) {
   });
   return st;
 }
+// Einzahl für „1 Dienst“, „1 erledigte Aufgabe“ usw.
+const UNIT1 = { 'Dienste': 'Dienst', 'Morgendienste': 'Morgendienst', 'erledigte Aufgaben': 'erledigte Aufgabe', 'Wochen mit erreichtem Trainingsziel': 'Woche mit erreichtem Trainingsziel', 'Wochen am Stück das Ziel erreicht': 'Woche das Ziel erreicht', 'Trainingseinheiten': 'Trainingseinheit' };
+const unitN = (n, u) => (n === 1 && UNIT1[u]) || u;
 function badgesOf(s) {
   const out = [];
   if (!s) return out;
-  BADGES.forEach((b) => { b.tiers.forEach(([n, name], i) => { if ((s[b.key] || 0) >= n) out.push({ key: b.key + i, name, tier: i, icon: b.icon, desc: `${n} ${b.unit}` }); }); });
+  BADGES.forEach((b) => { b.tiers.forEach(([n, name], i) => { if ((s[b.key] || 0) >= n) out.push({ key: b.key + i, name, tier: i, icon: b.icon, desc: `${n} ${unitN(n, b.unit)}` }); }); });
   return out;
 }
 function nextGoals(s) {
-  return BADGES.map((b) => { const v = (s && s[b.key]) || 0; const nxt = b.tiers.find(([n]) => v < n); return nxt ? { name: nxt[1], left: nxt[0] - v, unit: b.unit, pct: v / nxt[0] } : null; }).filter(Boolean).sort((a, b) => b.pct - a.pct).slice(0, 3);
+  return BADGES.map((b) => { const v = (s && s[b.key]) || 0; const nxt = b.tiers.find(([n]) => v < n); return nxt ? { name: nxt[1], left: nxt[0] - v, unit: unitN(nxt[0] - v, b.unit), pct: v / nxt[0] } : null; }).filter(Boolean).sort((a, b) => b.pct - a.pct).slice(0, 3);
 }
-const medal = (b, big) => `<span title="${esc(b.name)}: ${esc(b.desc)}" style="display:inline-flex;flex-direction:column;align-items:center;gap:4px;width:${big ? 86 : 64}px;text-align:center"><span style="width:${big ? 52 : 40}px;height:${big ? 52 : 40}px;border-radius:50%;display:grid;place-items:center;background:${TIERCOL[b.tier]};color:#fff;font-family:var(--serif);font-size:${big ? 22 : 17}px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.15)">${b.icon}</span><span class="tiny" style="line-height:1.2">${esc(b.name)}</span></span>`;
+const medal = (b, big) => `<span title="${esc(b.name)}: ${esc(b.desc)}" style="display:inline-flex;flex-direction:column;align-items:center;gap:4px;width:${big ? 86 : 64}px;text-align:center"><span style="width:${big ? 52 : 40}px;height:${big ? 52 : 40}px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 28%,rgba(255,255,255,.65) 0,rgba(255,255,255,0) 45%),${TIERCOL[b.tier]};border:2px solid rgba(255,255,255,.85);color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.35);font-family:var(--serif);font-size:${big ? 22 : 17}px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.25)">${b.icon}</span><span class="tiny" style="line-height:1.2">${esc(b.name)}</span></span>`;
 async function renderMyBadges() {
   const box = $('#myBadges'); if (!box) return;
   const st = await gatherStats(null), s = st[me.id], bs = badgesOf(s), goals = nextGoals(s);
@@ -1790,15 +1793,40 @@ async function renderMyBadges() {
     ${goals.length ? `<div style="margin-top:12px"><b class="small">Als Nächstes</b>${goals.map((g) => `<div style="margin-top:6px"><div class="row spread small"><span>${esc(g.name)}</span><span class="muted">noch ${g.left} ${esc(g.unit)}</span></div><div style="height:6px;background:var(--light);border-radius:3px"><div style="height:100%;width:${Math.round(g.pct * 100)}%;background:var(--green);border-radius:3px"></div></div></div>`).join('')}</div>` : ''}
     <a href="#abzeichen" class="small" style="display:inline-block;margin-top:10px">Abzeichen der anderen ansehen</a></div>`;
 }
-async function checkBadges() {
+let badgeCheckAt = 0;
+async function checkBadges(force) {
+  if (!me || isGuest()) return;
+  if (!force && Date.now() - badgeCheckAt < 60000) return;
+  badgeCheckAt = Date.now();
   try {
-    const st = await gatherStats(null), mine = badgesOf(st[me.id]).map((b) => b.key);
-    const k = 'ponyhof.abzeichen.' + me.id, seenRaw = localStorage.getItem(k);
+    const st = await gatherStats(null), all = badgesOf(st[me.id]), mine = all.map((b) => b.key);
+    const k = 'ponyhof.abzeichen2.' + me.id, seenRaw = localStorage.getItem(k);
+    const seen = seenRaw == null ? null : JSON.parse(seenRaw);
+    const fresh = seen == null ? all : all.filter((b) => !seen.includes(b.key));
     localStorage.setItem(k, JSON.stringify(mine));
-    if (seenRaw == null) return;
-    const seen = JSON.parse(seenRaw), fresh = badgesOf(st[me.id]).filter((b) => !seen.includes(b.key));
-    if (fresh.length) { celebrate('regen'); toast(`Neues Abzeichen: ${fresh.map((b) => b.name).join(', ')}!`); }
+    if (fresh.length) badgeAward(fresh, seen == null, nextGoals(st[me.id]));
   } catch { /* egal */ }
+}
+// Großes Abzeichen mit Glanz für die Verleihung
+const bigMedal = (b) => `<div class="award-medal" style="--mc:${TIERCOL[b.tier]}"><span>${b.icon}</span></div>`;
+function badgeAward(fresh, first, goals) {
+  if (document.querySelector('.award')) return;
+  const one = fresh.length === 1, b = fresh[fresh.length - 1];
+  const title = first ? (one ? 'Dein Abzeichen' : `Du hast schon ${fresh.length} Abzeichen!`) : one ? 'Neues Abzeichen!' : `${fresh.length} neue Abzeichen!`;
+  const goal = (goals || [])[0];
+  const { root, close } = sheet(title, `<div class="award" style="text-align:center">
+    ${one ? `${bigMedal(b)}<div style="font-family:var(--serif);font-size:26px;margin-top:14px">${esc(b.name)}</div><div class="muted" style="margin-top:2px">${esc(b.desc)}</div>`
+      : `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:14px 8px;margin:6px 0 4px">${fresh.map((x) => medal(x, true)).join('')}</div>`}
+    ${goal ? `<p class="small muted" style="margin:16px 0 0">Als Nächstes: <b style="color:var(--text)">${esc(goal.name)}</b>, noch ${goal.left} ${esc(goal.unit)}</p>` : ''}
+    <div class="grid2" style="margin-top:18px"><button class="btn light" id="awShare">Im Stallchat teilen</button><button class="btn" data-close>Super!</button></div></div>`);
+  celebrate('konfetti');
+  $('#awShare', root).onclick = async () => {
+    const g = await run(sb.from('conversations').select('id').eq('kind', 'group').limit(1));
+    if (!g[0]) return toast('Kein Stallchat gefunden.', true);
+    const names = fresh.map((x) => `„${x.name}“ (${x.desc})`).join(', ');
+    await run(sb.from('messages').insert({ conversation_id: g[0].id, content: `🏅 Ich habe ${one ? 'das Abzeichen' : 'die Abzeichen'} ${names} bekommen!` }));
+    close(); toast('Im Stallchat geteilt.');
+  };
 }
 ROUTES.abzeichen = async () => {
   head('Abzeichen', 'Erfolge im Stall');
