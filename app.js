@@ -229,7 +229,7 @@ let current = '';
 async function route() {
   const [name, arg] = (location.hash.slice(1) || 'start').split('/');
   let r = ROUTES[name] ? name : 'start';
-  if (isGuest() && !['start', 'pferde', 'pferd', 'chat', 'profil', 'aufgaben'].includes(r)) { r = 'start'; if (location.hash && location.hash !== '#start') { location.hash = '#start'; return; } }
+  if (isGuest() && !['start', 'pferde', 'pferd', 'chat', 'profil', 'aufgaben', 'abzeichen'].includes(r)) { r = 'start'; if (location.hash && location.hash !== '#start') { location.hash = '#start'; return; } }
   const next = r + (arg ? '/' + arg : '');
   if (next !== current) $$('.sheet-bg').forEach((x) => x.remove());
   current = next;
@@ -406,6 +406,7 @@ function helpSheet() {
 async function guestStart() {
   const h = horse(me.guest_horse_id), t = today();
   head(`Hallo, ${me.display_name}`, h ? `Gast bei ${h.name}` : 'Gastzugang');
+  checkBadges();
   if (!h) { view.innerHTML = '<div class="card" style="margin-top:14px">Dein Gastzugang ist gerade keinem Pferd zugeordnet. Bitte melde dich bei der Besitzerin.</div>'; return; }
   const [help, contacts, plan, changes] = await Promise.all([
     run(sb.from('help_requests').select('*').gte('date', t).neq('status', 'zurückgezogen').order('date').order('created_at')),
@@ -624,7 +625,7 @@ function taskRow(t) {
   const canEdit = isAdmin() || t.created_by === me.id;
   const free = t.people_needed - ids.length;
   return `<div class="task ${t.status === 'erledigt' ? 'done' : ''}">
-    <button class="cb ${t.status === 'erledigt' ? 'done' : ''}" ${isGuest() && !isMine ? 'disabled style="opacity:.35" aria-label="Erst eintragen, dann abhaken"' : `data-done="${t.id}" aria-label="Erledigt"`}>${t.status === 'erledigt' ? '✓' : ''}</button>
+    <button class="cb ${t.status === 'erledigt' ? 'done' : ''}" data-done="${t.id}" aria-label="Erledigt">${t.status === 'erledigt' ? '✓' : ''}</button>
     <div class="grow"><div class="row spread top"><b class="title">${esc(t.title)}</b>${canEdit ? `<button class="btn ghost sm" data-edit="${t.id}" aria-label="Bearbeiten">…</button>` : ''}</div>
       <div class="small muted">${t.due_date ? `<span ${overdue ? 'style="color:var(--warn);font-weight:600"' : ''}>${overdue ? 'überfällig seit ' : 'fällig '}${fmtDay(t.due_date)}</span> · ` : ''}${REC[t.recurrence]}${t.category !== 'stall' ? ` · ${CATN[t.category]}` : ''}${t.horse_id ? ' · ' + esc(horse(t.horse_id)?.name || '') : ''}</div>
       ${t.description ? `<div class="small" style="margin-top:4px">${esc(t.description)}</div>` : ''}
@@ -1796,7 +1797,7 @@ async function renderMyBadges() {
 }
 let badgeCheckAt = 0;
 async function checkBadges(force) {
-  if (!me || isGuest()) return;
+  if (!me) return;
   if (!force && Date.now() - badgeCheckAt < 60000) return;
   badgeCheckAt = Date.now();
   try {
@@ -1819,20 +1820,22 @@ function badgeAward(fresh, first, goals) {
     ${one ? `${bigMedal(b)}<div style="font-family:var(--serif);font-size:26px;margin-top:14px">${esc(b.name)}</div><div class="muted" style="margin-top:2px">${esc(b.desc)}</div>`
       : `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:14px 8px;margin:6px 0 4px">${fresh.map((x) => medal(x, true)).join('')}</div>`}
     ${goal ? `<p class="small muted" style="margin:16px 0 0">Als Nächstes: <b style="color:var(--text)">${esc(goal.name)}</b>, noch ${goal.left} ${esc(goal.unit)}</p>` : ''}
-    <div class="grid2" style="margin-top:18px"><button class="btn light" id="awShare">Im Stallchat teilen</button><button class="btn" data-close>Super!</button></div></div>`);
+    <div class="grid2" style="margin-top:18px"><button class="btn light" id="awShare">${isGuest() ? `Mit Team ${esc(horse(me.guest_horse_id)?.name || '')} teilen` : 'Im Stallchat teilen'}</button><button class="btn" data-close>Super!</button></div></div>`);
   celebrate('konfetti');
   $('#awShare', root).onclick = async () => {
-    const g = await run(sb.from('conversations').select('id').eq('kind', 'group').limit(1));
-    if (!g[0]) return toast('Kein Stallchat gefunden.', true);
+    // Gäste sehen den Stallchat nicht: sie teilen im Team-Chat ihres Pferdes
+    const g = isGuest() ? (me.guest_horse_id ? [{ id: await run(sb.rpc('open_horse_chat', { h: me.guest_horse_id })) }] : [])
+      : await run(sb.from('conversations').select('id').eq('kind', 'group').limit(1));
+    if (!g[0]) return toast('Kein Chat gefunden.', true);
     const names = fresh.map((x) => `„${x.name}“ (${x.desc})`).join(', ');
     await run(sb.from('messages').insert({ conversation_id: g[0].id, content: `🏅 Ich habe ${one ? 'das Abzeichen' : 'die Abzeichen'} ${names} bekommen!` }));
-    close(); toast('Im Stallchat geteilt.');
+    close(); toast('Geteilt.');
   };
 }
 ROUTES.abzeichen = async () => {
   head('Abzeichen', 'Erfolge im Stall');
   const st = await gatherStats(null);
-  const people = active().map((p) => ({ p, bs: badgesOf(st[p.id]) })).sort((a, b) => b.bs.length - a.bs.length);
+  const people = S.people.filter((p) => p.active).map((p) => ({ p, bs: badgesOf(st[p.id]) })).sort((a, b) => b.bs.length - a.bs.length);
   view.innerHTML = `${people.map(({ p, bs }) => `<div class="card" style="margin-top:12px"><div class="row">${avatar(p.id)}<b class="grow">${esc(p.display_name)}</b><span class="small muted">${bs.length} ${bs.length === 1 ? 'Abzeichen' : 'Abzeichen'}</span></div>
     ${bs.length ? `<div style="display:flex;flex-wrap:wrap;gap:10px 4px;margin-top:10px">${bs.map((b) => medal(b)).join('')}</div>` : '<p class="empty" style="margin:8px 0 0">Noch keine.</p>'}</div>`).join('')}
   <details class="card"><summary class="small"><b>Welche Abzeichen gibt es?</b></summary>${BADGES.map((b) => `<div class="small" style="margin-top:8px"><b>${esc(b.unit)}:</b> ${b.tiers.map(([n, name], i) => `<span style="color:${TIERCOL[i]};font-weight:700">●</span> ${esc(name)} (${n})`).join(' · ')}</div>`).join('')}</details>`;
