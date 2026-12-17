@@ -201,6 +201,14 @@ async function onEvent(type: string, r: Record<string, any>, actor: string | nul
     const who = await nameOf(r.user_id);
     return send([m.sender_id], { title: `${who} hat reagiert ${r.emoji}`, body: short(m.content, 90), url: "#chat", tag: `react-${r.message_id}` });
   }
+  if (type === "task_taken") {
+    if (!r.from_user || r.from_user === actor) return 0;
+    const who = await nameOf(actor);
+    return send([r.from_user], {
+      title: `${who} hat eine Aufgabe übernommen`,
+      body: `„${r.title}“ macht jetzt ${who}. Du bist dafür ausgetragen.`, url: "#aufgaben", tag: `task-${r.task_id}`,
+    });
+  }
   if (type === "event_join") {
     const { data: e } = await db.from("events").select("title, created_by").eq("id", r.event_id).maybeSingle();
     if (!e || e.created_by === r.user_id) return 0;

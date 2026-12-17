@@ -631,7 +631,7 @@ function taskRow(t) {
       ${t.description ? `<div class="small" style="margin-top:4px">${esc(t.description)}</div>` : ''}
       ${t.status === 'erledigt' ? `<div class="tiny muted" style="margin-top:4px">erledigt von ${esc(pname(t.done_by))}${t.done_by && t.done_by !== me.id ? ` ${thankBtn('task', t.id, t.done_by, t.title)}` : ''}</div>` : `
       <div class="ppl">${t.task_assignees.map((a) => personChip(a.user_id).replace('</span>' + esc(pname(a.user_id)), '</span>' + esc(pname(a.user_id)) + (a.permanent && t.recurrence !== 'none' ? ' · dauerhaft' : ''))).join('')}${free > 0 ? `<span class="tag ${ids.length ? '' : 'warn'}">${free === 1 ? 'noch 1 Person' : `noch ${free} Personen`}</span>` : ''}</div>
-      <div class="row wrap" style="margin-top:8px">${isMine ? `<button class="btn ghost sm" data-leave="${t.id}">Austragen</button>` : t.self_signup && free > 0 ? `<button class="btn light sm" data-join="${t.id}">Ich mach's</button>` : ''}
+      <div class="row wrap" style="margin-top:8px">${isMine ? `<button class="btn ghost sm" data-leave="${t.id}">Austragen</button>` : t.self_signup && free > 0 ? `<button class="btn light sm" data-join="${t.id}">Ich mach's</button>` : t.self_signup && t.task_assignees.some((a) => !a.permanent) ? `<button class="btn light sm" data-take="${t.id}">Übernehmen</button>` : ''}
         ${isMine && t.self_signup && t.recurrence !== 'none' ? `<label class="check" style="min-height:36px;font-size:14px"><input type="checkbox" data-perm="${t.id}" ${t.task_assignees.find((a) => a.user_id === me.id)?.permanent ? 'checked' : ''}> Dauerhaft übernehmen</label>` : ''}</div>
       ${isMine && t.self_signup && t.recurrence !== 'none' ? `<div class="tiny muted" style="margin-top:2px">${t.task_assignees.find((a) => a.user_id === me.id)?.permanent ? 'Du bist bei jeder neuen Runde automatisch wieder eingetragen.' : 'Nach dem Abhaken ist die nächste Runde wieder frei für andere.'}</div>` : ''}`}
     </div></div>`;
@@ -650,6 +650,13 @@ function bindTasks(root) {
   }));
   $$('[data-join]', root).forEach((b) => (b.onclick = async () => { await run(sb.rpc('task_signup', { tid: b.dataset.join, join_task: true })); toast('Eingetragen.'); rerender(); }));
   $$('[data-perm]', root).forEach((c) => (c.onchange = async () => { await run(sb.rpc('task_set_permanent', { tid: c.dataset.perm, perm: c.checked })); toast(c.checked ? 'Du übernimmst diese Aufgabe dauerhaft.' : 'Nach dem Abhaken ist die nächste Runde wieder frei.'); rerender(); }));
+  $$('[data-take]', root).forEach((b) => (b.onclick = () => {
+    const t = taskCache.find((x) => x.id === b.dataset.take);
+    const who = t ? t.task_assignees.filter((a) => !a.permanent).map((a) => pname(a.user_id))[0] : '';
+    confirmSheet(`„${t?.title || 'Aufgabe'}“ übernehmen? ${who} wird ausgetragen und bekommt eine Nachricht.`, 'Übernehmen', async () => {
+      await run(sb.rpc('task_take_over', { tid: b.dataset.take })); toast('Übernommen. Danke dir!'); rerender();
+    });
+  }));
   $$('[data-leave]', root).forEach((b) => (b.onclick = async () => { await run(sb.rpc('task_signup', { tid: b.dataset.leave, join_task: false })); rerender(); }));
   $$('[data-edit]', root).forEach((b) => (b.onclick = () => taskForm(taskCache.find((x) => x.id === b.dataset.edit))));
 }
