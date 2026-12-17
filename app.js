@@ -207,7 +207,7 @@ async function start() {
   paintMe();
   if (isGuest()) {
     document.body.classList.add('guest');
-    $$('#tabs a[data-t="dienste"], #tabs a[data-t="aufgaben"]').forEach((a) => (a.hidden = true));
+    $$('#tabs a[data-t="dienste"]').forEach((a) => (a.hidden = true));
     const m = $('#tabs a[data-t="mehr"]');
     m.href = '#pferde';
     m.lastChild.textContent = 'Pferde';
@@ -229,7 +229,7 @@ let current = '';
 async function route() {
   const [name, arg] = (location.hash.slice(1) || 'start').split('/');
   let r = ROUTES[name] ? name : 'start';
-  if (isGuest() && !['start', 'pferde', 'pferd', 'chat', 'profil'].includes(r)) { r = 'start'; if (location.hash && location.hash !== '#start') { location.hash = '#start'; return; } }
+  if (isGuest() && !['start', 'pferde', 'pferd', 'chat', 'profil', 'aufgaben'].includes(r)) { r = 'start'; if (location.hash && location.hash !== '#start') { location.hash = '#start'; return; } }
   const next = r + (arg ? '/' + arg : '');
   if (next !== current) $$('.sheet-bg').forEach((x) => x.remove());
   current = next;
@@ -624,7 +624,7 @@ function taskRow(t) {
   const canEdit = isAdmin() || t.created_by === me.id;
   const free = t.people_needed - ids.length;
   return `<div class="task ${t.status === 'erledigt' ? 'done' : ''}">
-    <button class="cb ${t.status === 'erledigt' ? 'done' : ''}" data-done="${t.id}" aria-label="Erledigt">${t.status === 'erledigt' ? '✓' : ''}</button>
+    <button class="cb ${t.status === 'erledigt' ? 'done' : ''}" ${isGuest() && !isMine ? 'disabled style="opacity:.35" aria-label="Erst eintragen, dann abhaken"' : `data-done="${t.id}" aria-label="Erledigt"`}>${t.status === 'erledigt' ? '✓' : ''}</button>
     <div class="grow"><div class="row spread top"><b class="title">${esc(t.title)}</b>${canEdit ? `<button class="btn ghost sm" data-edit="${t.id}" aria-label="Bearbeiten">…</button>` : ''}</div>
       <div class="small muted">${t.due_date ? `<span ${overdue ? 'style="color:var(--warn);font-weight:600"' : ''}>${overdue ? 'überfällig seit ' : 'fällig '}${fmtDay(t.due_date)}</span> · ` : ''}${REC[t.recurrence]}${t.category !== 'stall' ? ` · ${CATN[t.category]}` : ''}${t.horse_id ? ' · ' + esc(horse(t.horse_id)?.name || '') : ''}</div>
       ${t.description ? `<div class="small" style="margin-top:4px">${esc(t.description)}</div>` : ''}
@@ -667,10 +667,10 @@ ROUTES.aufgaben = async () => {
   };
   const names = { meine: 'Meine', frei: 'Sucht Leute', offen: 'Alle offenen', erledigt: 'Erledigt' };
   view.innerHTML = `<div class="row spread" style="margin-top:14px"><div class="chips">${Object.keys(names).map((k) => `<button class="chip ${k === taskFilter ? 'on' : ''}" data-f="${k}">${names[k]} <span class="muted">${lists[k].length}</span></button>`).join('')}</div></div>
-    <button class="btn block" id="newTask" style="margin:10px 0 14px">Neue Aufgabe</button>
+    ${isGuest() ? '<div style="height:12px"></div>' : '<button class="btn block" id="newTask" style="margin:10px 0 14px">Neue Aufgabe</button>'}
     <div class="card"><div class="list">${lists[taskFilter].map(taskRow).join('') || `<p class="empty">${taskFilter === 'meine' ? 'Du hast gerade keine Aufgaben. Unter „Sucht Leute“ findest du welche zum Eintragen.' : 'Nichts da.'}</p>`}</div></div>`;
   $$('[data-f]').forEach((b) => (b.onclick = () => { taskFilter = b.dataset.f; rerender(); }));
-  $('#newTask').onclick = () => taskForm();
+  $('#newTask')?.addEventListener('click', () => taskForm());
   bindTasks(view); bindThanks(view);
 };
 function taskForm(t, preset = {}) {
@@ -746,7 +746,7 @@ async function refreshDutyBadge() {
   setDutyBadge(n);
 }
 async function refreshTaskBadge() {
-  if (!me || isGuest()) return;
+  if (!me) return;
   const { data } = await sb.from('tasks').select('self_signup, people_needed, task_assignees(user_id)').eq('status', 'offen').eq('self_signup', true);
   setTaskBadge((data || []).filter((x) => x.task_assignees.length < x.people_needed && !x.task_assignees.some((a) => a.user_id === me.id)).length);
 }
@@ -767,8 +767,8 @@ ROUTES.chat = async (cid) => {
       <div class="grow"><div class="row spread"><b>${esc(c.title)}</b><span class="tiny muted">${c.last ? (dayOfTs(c.last.created_at) === today() ? fmtTime(c.last.created_at) : fmtDay(dayOfTs(c.last.created_at))) : ''}</span></div>
       <div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${c.last ? esc((c.last.sender_id === me.id ? 'Du: ' : c.kind === 'group' ? pname(c.last.sender_id) + ': ' : '') + c.last.content) : 'Noch keine Nachrichten'}</div></div>
       ${c.unread ? `<span class="tag warn">${c.unread}</span>` : ''}</a>`).join('')}</div></div>
-    ${isGuest() ? `<button class="btn block" id="gTeam" style="margin-top:4px">Nachricht an das Team von ${esc(horse(me.guest_horse_id)?.name || '')}</button>` : `${S.horses.some((h) => guestsOf(h.id).some((g) => g.active)) ? `<h2>Pferde-Teams</h2><div class="card"><div class="list">${S.horses.filter((h) => guestsOf(h.id).some((g) => g.active)).map((h) => `<button class="row" data-hteam="${h.id}" style="width:100%;background:none;border:0;text-align:left;cursor:pointer"><span class="avatar" aria-hidden="true">${horseTilePic(h)}</span><span class="grow"><b>${esc(h.name)}</b><div class="small muted">${esc(guestsOf(h.id).filter((g) => g.active).map((g) => g.display_name).join(', '))}${h.owner_id ? ' + ' + esc(pname(h.owner_id)) : ''}</div></span></button>`).join('')}</div></div>` : ''}
-    <h2>Nachricht an …</h2><div class="card"><div class="list">${active().filter((p) => p.id !== me.id).map((p) => `<button class="row" data-dm="${p.id}" style="width:100%;background:none;border:0;text-align:left;cursor:pointer">${avatar(p.id)}<span class="grow">${esc(p.display_name)}</span></button>`).join('') || '<p class="empty">Noch keine weiteren Mitglieder.</p>'}</div></div>`}`;
+    ${isGuest() ? `<button class="btn block" id="gTeam" style="margin-top:4px">Nachricht an das Team von ${esc(horse(me.guest_horse_id)?.name || '')}</button>` : `${S.horses.some((h) => guestsOf(h.id).some((g) => g.active)) ? `<h2>Pferde-Teams</h2><div class="card"><div class="list">${S.horses.filter((h) => guestsOf(h.id).some((g) => g.active)).map((h) => `<button class="row" data-hteam="${h.id}" style="width:100%;background:none;border:0;text-align:left;cursor:pointer"><span class="avatar" aria-hidden="true">${horseTilePic(h)}</span><span class="grow"><b>${esc(h.name)}</b><div class="small muted">${esc(guestsOf(h.id).filter((g) => g.active).map((g) => g.display_name).join(', '))}${h.owner_id ? ' + ' + esc(pname(h.owner_id)) : ''}</div></span></button>`).join('')}</div></div>` : ''}`}
+    <h2>Nachricht an …</h2><div class="card"><div class="list">${S.people.filter((p) => p.active && p.id !== me.id).sort((a, b) => (a.role === 'guest') - (b.role === 'guest') || a.display_name.localeCompare(b.display_name)).map((p) => `<button class="row" data-dm="${p.id}" style="width:100%;background:none;border:0;text-align:left;cursor:pointer">${avatar(p.id)}<span class="grow">${esc(p.display_name)}${p.role === 'guest' ? `<div class="tiny muted">Gast${horse(p.guest_horse_id) ? ' bei ' + esc(horse(p.guest_horse_id).name) : ''}</div>` : ''}</span></button>`).join('') || '<p class="empty">Noch keine weiteren Personen.</p>'}</div></div>`;
   $('#gTeam')?.addEventListener('click', () => openHorseChat(me.guest_horse_id));
   $$('[data-hteam]').forEach((b) => (b.onclick = () => openHorseChat(b.dataset.hteam)));
   $$('[data-dm]').forEach((b) => (b.onclick = async () => { const id = await run(sb.rpc('open_direct_chat', { other: b.dataset.dm })); location.hash = '#chat/' + id; }));
