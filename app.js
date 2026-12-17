@@ -1119,6 +1119,7 @@ ROUTES.pferd = async (id) => {
   <div class="card">${latest.length ? `<div class="list">${latest.map((x) => `<div class="row top" data-hh="${x.id}" style="cursor:pointer"><div class="grow"><b>${esc(x.title)}</b>${x.title.toLowerCase() !== HEALTH[x.kind].n.toLowerCase() ? ` <span class="small muted">${esc(HEALTH[x.kind].n)}</span>` : ''}<div class="small muted">zuletzt ${fmtDay(x.date)}${x.interval_weeks ? ` · alle ${x.interval_weeks} Wochen` : ''}</div>${x.notes ? `<div class="small">${esc(x.notes)}</div>` : ''}</div>${dueTag(x)}</div>`).join('')}</div>` : `<p class="empty">${canEdit ? 'Trag Impfungen, Wurmkuren, Zahnarzt und Hufschmied ein. Die App erinnert dich rechtzeitig.' : 'Noch keine Einträge.'}</p>`}
     ${health.length > latest.length ? `<details style="margin-top:8px"><summary class="small">Ältere Einträge (${health.length - latest.length})</summary><div class="list">${health.filter((x) => !latest.includes(x)).map((x) => `<div class="small" data-hh="${x.id}">${fmtDay(x.date)} · ${esc(x.title)}</div>`).join('')}</div></details>` : ''}</div>
 
+  ${showPrivate ? '<div id="hWeight"></div>' : ''}
   <div class="sectionhead"><h2>Trainingsplan</h2>${canEdit ? '<a href="#" id="pAdd">Eintrag hinzufügen</a>' : ''}</div>
   <div class="card week">${[1, 2, 3, 4, 5, 6, 7].map((d) => { const es = plan.filter((p) => p.weekday === d); return `<div class="d"><b>${WDS[d]}</b><div>${es.map((p) => `<div class="row spread"><span>${esc(p.activity)}${p.duration_min ? ` <span class="muted small">${p.duration_min} Min.</span>` : ''}${p.notes ? `<br><span class="small muted">${esc(p.notes)}</span>` : ''}</span>${canEdit ? `<button class="btn ghost sm" data-pdel="${p.id}" aria-label="Entfernen">×</button>` : ''}</div>`).join('') || '<span class="muted small">–</span>'}</div></div>`; }).join('')}</div>
 
@@ -1135,7 +1136,7 @@ ROUTES.pferd = async (id) => {
   $('#stEdit')?.addEventListener('click', () => statusForm(h));
   $('#teamMsg')?.addEventListener('click', () => openHorseChat(h.id));
   if ($('#costBox')) renderCosts(h);
-  renderDocs(h); renderHorseKoppel(h);
+  renderDocs(h); renderHorseKoppel(h); renderWeight(h, canLog);
   $('#guestAdd')?.addEventListener('click', (e) => { e.preventDefault(); guestForm(h); });
   $$('[data-guest]').forEach((b) => (b.onclick = () => guestManage(gs.find((g) => g.id === b.dataset.guest))));
   if (canLog) {
@@ -1990,6 +1991,69 @@ function horseKoppelForm(h, P) {
       if (to && to < from) return toast('„Bis“ liegt vor „Ab“.', true);
       await run(sb.from('paddock_use').insert({ paddock_id: $('[name=paddock]:checked', r).value, horse_id: h.id, daytime: $('[name=daytime]:checked', r).value, date_from: from, date_to: to, note: f.note.trim() || null }));
       close(); toast('Eingetragen.'); renderHorseKoppel(h);
+    };
+  });
+}
+
+/* ---------- Gewicht ---------- */
+const WMETH = { waage: 'Waage', massband: 'Maßband', geschaetzt: 'geschätzt' };
+const kgFmt = (v) => (+v).toLocaleString('de-DE', { maximumFractionDigits: 1 });
+function weightChart(ws) {
+  const pts = ws.slice(0, 12).reverse();
+  if (pts.length < 2) return '';
+  const W = 320, H = 90, P = 10, vals = pts.map((w) => +w.kg);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < 10) { const m = (hi + lo) / 2; lo = m - 5; hi = m + 5; }
+  const t0 = parse(pts[0].date).getTime(), t1 = parse(pts[pts.length - 1].date).getTime() || t0 + 1;
+  const xy = pts.map((w) => [P + ((parse(w.date).getTime() - t0) / Math.max(1, t1 - t0)) * (W - 2 * P), P + (1 - (+w.kg - lo) / (hi - lo)) * (H - 2 * P)]);
+  const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Gewichtsverlauf" style="width:100%;height:auto;margin-top:10px;overflow:visible">
+    <path d="${line} L${xy[xy.length - 1][0].toFixed(1)},${H} L${xy[0][0].toFixed(1)},${H} Z" fill="var(--sage)" opacity=".18"/>
+    <path d="${line}" fill="none" stroke="var(--green)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+    ${xy.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="var(--card)" stroke="var(--green)" stroke-width="2"/>`).join('')}
+  </svg><div class="row spread tiny muted"><span>${fmtDay(pts[0].date)}</span><span>${fmtDay(pts[pts.length - 1].date)}</span></div>`;
+}
+async function renderWeight(h, canLog) {
+  const box = $('#hWeight'); if (!box) return;
+  const ws = await run(sb.from('horse_weights').select('*').eq('horse_id', h.id).order('date', { ascending: false }).order('created_at', { ascending: false }).limit(200));
+  if (!box.isConnected) return;
+  const last = ws[0], prev = ws[1];
+  const diff = last && prev ? +last.kg - +prev.kg : null;
+  const canDel = (w) => !isGuest() || w.author_id === me.id;
+  const row = (w) => `<div class="row" style="gap:8px"><span class="grow"><b>${kgFmt(w.kg)} kg</b> <span class="muted small">${fmtDay(w.date)} · ${WMETH[w.method]}${w.note ? ' · ' + esc(w.note) : ''}</span></span>${canDel(w) ? `<button class="btn sm light" data-wdel="${w.id}" aria-label="Eintrag löschen">Löschen</button>` : ''}</div>`;
+  box.innerHTML = `<div class="sectionhead"><h2>Gewicht</h2>${canLog ? '<a href="#" id="wAdd">Gewicht eintragen</a>' : ''}</div>
+  <div class="card">${last ? `<div class="row" style="align-items:baseline;gap:10px;flex-wrap:wrap"><span style="font-family:var(--serif);font-size:34px;line-height:1">${kgFmt(last.kg)} kg</span>
+      <span class="small muted">${fmtDay(last.date)} · ${WMETH[last.method]}</span>
+      ${diff != null ? `<span class="tag">${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${kgFmt(Math.abs(diff))} kg seit ${fmtDay(prev.date)}</span>` : ''}</div>
+    ${weightChart(ws)}
+    <div class="list" style="margin-top:8px">${ws.slice(0, 5).map(row).join('')}</div>
+    ${ws.length > 5 ? `<details style="margin-top:4px"><summary class="small">Ältere Einträge (${ws.length - 5})</summary><div class="list">${ws.slice(5).map(row).join('')}</div></details>` : ''}`
+    : `<p class="empty" style="margin:0">Noch kein Gewicht eingetragen.</p>${canLog ? '<button class="btn light sm" id="wAdd2" style="margin-top:10px">Gewicht eintragen</button>' : ''}`}</div>`;
+  const open = (e) => { e?.preventDefault(); weightForm(h, last, canLog); };
+  $('#wAdd', box)?.addEventListener('click', open);
+  $('#wAdd2', box)?.addEventListener('click', open);
+  $$('[data-wdel]', box).forEach((b) => (b.onclick = () => confirmSheet('Diesen Gewichtseintrag löschen?', 'Löschen', async () => { await run(sb.from('horse_weights').delete().eq('id', b.dataset.wdel)); renderWeight(h, canLog); })));
+}
+function weightForm(h, last, canLog) {
+  sheet(`${h.name}: Gewicht eintragen`, `<form id="wf3">
+    <div class="grid2"><div class="field"><label for="wfd">Datum</label><input id="wfd" name="date" type="date" value="${today()}" max="${today()}" required></div>
+    <div class="field"><label for="wfk">Gewicht in kg</label><input id="wfk" name="kg" inputmode="decimal" placeholder="${last ? kgFmt(last.kg) : 'z. B. 520'}" required></div></div>
+    <div class="field"><label>Wie ermittelt?</label><div class="chips" style="flex-wrap:wrap">${Object.entries(WMETH).map(([k, v], i) => `<label class="chip"><input type="radio" name="method" value="${k}" ${i === 0 ? 'checked' : ''} style="width:16px;height:16px"> ${v}</label>`).join('')}</div></div>
+    <div id="wfMb" hidden class="card soft" style="margin-bottom:12px"><p class="small" style="margin:0 0 8px">Mit dem Maßband ausrechnen (Faustformel):</p>
+      <div class="grid2"><div class="field" style="margin:0"><label for="wfu">Brustumfang (cm)</label><input id="wfu" inputmode="decimal" placeholder="z. B. 190"></div>
+      <div class="field" style="margin:0"><label for="wfl">Rumpflänge (cm)</label><input id="wfl" inputmode="decimal" placeholder="z. B. 160"></div></div>
+      <p class="hint" style="margin-bottom:0">Brustumfang direkt hinter dem Widerrist messen, Rumpflänge vom Buggelenk bis zum Sitzbeinhöcker.</p></div>
+    <div class="field"><label for="wfn">Notiz</label><input id="wfn" name="note" maxlength="300" placeholder="z. B. nach dem Winter, mit Decke gewogen"></div>
+    <button class="btn block big">Speichern</button></form>`, (r, close) => {
+    const num = (v) => parseFloat(String(v).replace(',', '.'));
+    const calc = () => { const u = num($('#wfu', r).value), l = num($('#wfl', r).value); if (u > 0 && l > 0) $('#wfk', r).value = kgFmt(Math.round((u * u * l) / 11880)); };
+    $$('[name=method]', r).forEach((x) => (x.onchange = () => ($('#wfMb', r).hidden = $('[name=method]:checked', r).value !== 'massband')));
+    $('#wfu', r).oninput = calc; $('#wfl', r).oninput = calc;
+    $('#wf3', r).onsubmit = async (e) => {
+      e.preventDefault(); const f = formData(e.target); const kg = num(f.kg);
+      if (!(kg >= 30 && kg <= 1500)) return toast('Bitte ein Gewicht zwischen 30 und 1500 kg eingeben.', true);
+      await run(sb.from('horse_weights').insert({ horse_id: h.id, date: f.date || today(), kg: Math.round(kg * 10) / 10, method: $('[name=method]:checked', r).value, note: f.note.trim() || null }));
+      close(); toast('Gewicht gespeichert.'); renderWeight(h, canLog);
     };
   });
 }
