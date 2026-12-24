@@ -295,6 +295,7 @@ ROUTES.start = async () => {
 
   view.innerHTML = `
   ${pushBox}
+  <div id="festBox"></div>
   ${myH ? '<div id="myHorse"></div>' : ''}
   ${wrapTime() ? `<button class="card" id="wrapBtn" style="display:block;width:100%;text-align:left;margin-top:14px;cursor:pointer;color:#fff;border:0;background:linear-gradient(135deg,#344b3b,#80634c)"><b style="font-size:18px">Dein Stalljahr ${wrapYear()} ist da</b><div class="small" style="opacity:.85">Deine Dienste, Trainings und Abzeichen in einer Rückschau. Antippen!</div></button>` : ''}
   ${danger.map((d) => `<a href="#defekte" class="card" style="display:block;margin-top:14px;background:var(--warn);border-color:var(--warn);color:#fff;text-decoration:none"><b>Achtung: ${esc(d.title)}</b><div class="small">${esc(d.location)} · ${d.status === 'in_arbeit' ? 'wird gerade repariert' : 'noch nicht behoben'}</div></a>`).join('')}
@@ -353,7 +354,7 @@ ROUTES.start = async () => {
   $('#defBtn').onclick = () => defectForm();
   $('#swapBtn').onclick = (e) => { e.preventDefault(); swapForm(contacts); };
   renderBirthdays(bdays.filter((x) => x.b.isToday).map((x) => x.h), pbdays.filter((x) => x.b.isToday).map((x) => x.p));
-  renderKudos(); seasonFx();
+  renderKudos(); seasonFx(); renderFest();
   $$('[data-sev]').forEach((b) => (b.onclick = () => eventDetail(events.find((e) => e.id === b.dataset.sev))));
   bindHelp(view);
   bindTasks(view);
@@ -418,6 +419,7 @@ async function guestStart() {
     .sort((a, b) => DAYTIMES.indexOf(a.daytime) - DAYTIMES.indexOf(b.daytime));
   const owner = h.owner_id ? pname(h.owner_id) : h.owner_name || 'Besitzerin';
   view.innerHTML = `${pushState()}
+  <div id="festBox"></div>
   ${help.length ? `<h2>Hilfe gesucht</h2>${help.map(helpCard).join('')}` : ''}
   <h2>Heute bei ${esc(h.name)}</h2>
   <div class="card"><div>${statusLine(h) || '<span class="muted small">Kein Status gesetzt.</span>'}</div>
@@ -427,7 +429,7 @@ async function guestStart() {
   <div class="horses" style="margin-top:14px">${horseTile(h)}</div>
   <button class="btn block" id="gChat" style="margin-top:14px">Nachricht an ${esc(owner)}</button>
   <p class="hint">Unter „Pferde“ findest du für den Notfall Fütterung und Kontakte aller Pferde.</p>`;
-  bindHelp(view); bindPushBox(view);
+  bindHelp(view); bindPushBox(view); renderFest(); seasonFx();
   $('#gStatus').onclick = () => statusForm(h);
   $('#gTrain').onclick = () => trainingForm(h, 'log');
   $('#gChat').onclick = () => openHorseChat(h.id);
@@ -1682,6 +1684,79 @@ function seasonFx() {
     }
     if (el > 14000) c.style.opacity = '0';
     if (el > 16000) { c.remove(); return; }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/* ---------- Festtage: Weihnachtsvideo 24.–31.12.2026, Neujahrsfeuerwerk den ganzen 1. Januar ---------- */
+const onceFx = (k) => { try { if (localStorage.getItem(k)) return false; localStorage.setItem(k, '1'); return true; } catch { return false; } };
+async function renderFest() {
+  const box = $('#festBox'); if (!box) return;
+  const t = today();
+  if (t >= '2026-12-24' && t <= '2026-12-31') {
+    box.innerHTML = `<div class="card fest"><div class="fest-title">Frohe Festtage 🫶🏻</div>
+      <video id="festVid" controls playsinline preload="none"></video>
+      <div class="fest-sub">Vom ganzen Ponyhof. Antippen und Ton an!</div></div>`;
+    const { data } = await sb.storage.from('hof').createSignedUrls(['weihnachten-2026.mp4', 'weihnachten-2026.jpg'], 24 * 3600);
+    if (!box.isConnected) return;
+    const [v, p] = data || [];
+    if (!v?.signedUrl) { box.innerHTML = ''; return; }
+    const vid = $('#festVid');
+    if (p?.signedUrl) vid.poster = p.signedUrl;
+    vid.src = v.signedUrl;
+    if (onceFx('ponyhof.fest.weihnachten2026.' + me.id)) setTimeout(() => celebrate('herzen'), 600);
+  } else if (t.slice(5) === '01-01') {
+    box.innerHTML = `<div class="card fest neujahr"><canvas id="festSky"></canvas>
+      <div class="fest-over"><div class="fest-title">Frohes neues Jahr ${t.slice(0, 4)}! 🎆</div>
+      <div class="fest-sub">Auf ein schönes Stalljahr mit euch und euren Pferden.</div></div></div>`;
+    newYearSky($('#festSky'));
+    if (onceFx('ponyhof.fest.neujahr' + t.slice(0, 4) + '.' + me.id)) setTimeout(() => celebrate('raketen'), 500);
+  }
+}
+function newYearSky(c) {
+  const W = c.clientWidth, H = c.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+  c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext('2d'); g.scale(dpr, dpr);
+  const R = (x, y) => x + Math.random() * (y - x);
+  const COLORS = ['#ffd23f', '#ff7a45', '#ff4f81', '#6ee28a', '#5cc8ff', '#c38bff', '#ffffff'];
+  const stars = Array.from({ length: 45 }, () => ({ x: R(0, W), y: R(0, H * .8), r: R(.4, 1.3), ph: R(0, 6.3) }));
+  const sky = () => { g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(12,18,34,.28)'; g.fillRect(0, 0, W, H); };
+  g.fillStyle = '#0c1222'; g.fillRect(0, 0, W, H);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { // ruhiges Standbild statt Animation
+    stars.forEach((s) => { g.fillStyle = '#fff'; g.globalAlpha = .7; g.beginPath(); g.arc(s.x, s.y, s.r, 0, 6.3); g.fill(); });
+    return;
+  }
+  const rockets = [], parts = [];
+  let last = performance.now(), next = 0;
+  const step = (now) => {
+    if (!c.isConnected) return;
+    const dt = Math.min(3, (now - last) / 16.7); last = now;
+    sky();
+    for (const s of stars) { g.globalAlpha = .35 + .35 * Math.sin(now / 600 + s.ph); g.fillStyle = '#fff'; g.beginPath(); g.arc(s.x, s.y, s.r, 0, 6.3); g.fill(); }
+    g.globalAlpha = 1;
+    if (now > next) { // neue Rakete alle 0,5–1,4 s
+      rockets.push({ x: R(W * .12, W * .88), y: H + 4, vy: -R(H / 30, H / 23), vx: R(-.6, .6), boom: R(H * .15, H * .5), col: COLORS[Math.floor(Math.random() * COLORS.length)] });
+      next = now + R(500, 1400);
+    }
+    g.globalCompositeOperation = 'lighter';
+    for (let i = rockets.length - 1; i >= 0; i--) {
+      const r = rockets[i];
+      r.x += r.vx * dt; r.y += r.vy * dt; r.vy += .1 * dt;
+      g.fillStyle = '#ffd27a'; g.beginPath(); g.arc(r.x, r.y, 1.8, 0, 6.3); g.fill();
+      if (r.y <= r.boom || r.vy >= 0) {
+        const n = Math.floor(R(45, 75)), sp = R(2.2, 3.6), col2 = COLORS[Math.floor(Math.random() * COLORS.length)];
+        for (let k = 0; k < n; k++) { const ang = (k / n) * 6.283, v = R(sp * .5, sp); parts.push({ x: r.x, y: r.y, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, life: R(45, 75), max: 75, col: k % 3 ? r.col : col2 }); }
+        rockets.splice(i, 1);
+      }
+    }
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i];
+      p.vx *= Math.pow(.96, dt); p.vy = p.vy * Math.pow(.96, dt) + .045 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+      if (p.life <= 0) { parts.splice(i, 1); continue; }
+      g.globalAlpha = Math.max(0, p.life / p.max); g.fillStyle = p.col; g.beginPath(); g.arc(p.x, p.y, 1.9, 0, 6.3); g.fill();
+    }
+    g.globalAlpha = 1;
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
